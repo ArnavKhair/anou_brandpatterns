@@ -1,3 +1,13 @@
 .DS_Store
 Thumbs.db
 node_modules/
+
+# Impeccable / AI agent tooling (installed locally)
+.agent/
+.agents/
+.claude/
+.codex/
+.gemini/
+.hermes/
+.opencode/
+.impeccable/

@@ -1,17 +1,19 @@
 /**
- * Atom Pattern Generator — Figma main thread.
+ * Anou Pattern Generator — Figma main thread.
  *
- * - Inserts generated SVGs as vector layers (6 named groups kept intact)
- * - Stores each pattern's generator state on the node (pluginData) so selecting it
- *   later reloads its settings in the UI and enables "Replace selected"
- * - Persists the personal taste profile (pins) in figma.clientStorage
+ * - Inserts generated SVGs as vector layers (named groups kept intact)
+ * - Stores each pattern's generator state (incl. color theme) on the node (pluginData)
+ *   so selecting it later reloads its settings in the UI and enables "Replace selected"
+ * - Inserts pre-selected reference SVGs (no generator state, never replaced)
+ * - Persists the personal taste profile (saved patterns) in figma.clientStorage
  */
 
 const PROFILE_KEY = 'atom_taste_profile';
 const STATE_KEY = 'atomState';
+const PRESET_KEY = 'atomPreset';
 const CANVAS_SIZE = 1000;
 
-figma.showUI(__html__, { width: 360, height: 680, themeColors: true });
+figma.showUI(__html__, { width: 756, height: 459, themeColors: false, title: 'Anou Pattern Generator' });
 
 async function init() {
   let profile = null;
@@ -54,26 +56,34 @@ function buildNode(msg) {
   // <metadata> is only for the web app's drag-and-drop restore; state lives in pluginData here.
   const svg = String(msg.svg).replace(/<metadata[^>]*\/>\s*/g, '');
   const node = figma.createNodeFromSvg(svg);
-  node.name = msg.name || 'Atom Pattern';
+  node.name = msg.name || 'Anou Pattern';
   node.clipsContent = false;
   node.fills = [];
-  node.setPluginData(STATE_KEY, JSON.stringify(msg.state));
+  if (msg.state) node.setPluginData(STATE_KEY, JSON.stringify(msg.state));
+  if (msg.preset) node.setPluginData(PRESET_KEY, String(msg.preset));
   return node;
 }
 
+function isOwnPattern(node) {
+  return !!(readAtomState(node) || node.getPluginData(PRESET_KEY));
+}
+
 function isContainer(node) {
-  return node && (node.type === 'FRAME' || node.type === 'COMPONENT' || node.type === 'SECTION');
+  return node && (node.type === 'FRAME' || node.type === 'COMPONENT' || node.type === 'SECTION') && !isOwnPattern(node);
 }
 
 function insertPattern(msg) {
   const node = buildNode(msg);
   const sel = figma.currentPage.selection;
-  const target = sel.length === 1 && isContainer(sel[0]) && !readAtomState(sel[0]) ? sel[0] : null;
+  const target = sel.length === 1 && isContainer(sel[0]) ? sel[0] : null;
 
   if (target) {
     // rescale (not resize) so stroke weights scale with the artwork and match the preview
-    const dim = Math.min(target.width, target.height);
-    node.rescale(dim / CANVAS_SIZE);
+    // Generated patterns share a square CANVAS_SIZE; pre-selected SVGs come in any size and aspect, so fit them by their own bounds
+    const scale = msg.preset
+      ? Math.min(target.width / node.width, target.height / node.height)
+      : Math.min(target.width, target.height) / CANVAS_SIZE;
+    node.rescale(scale);
     target.appendChild(node);
     node.x = (target.width - node.width) / 2;
     node.y = (target.height - node.height) / 2;
@@ -116,7 +126,7 @@ figma.on('selectionchange', postSelection);
 figma.ui.onmessage = async (msg) => {
   if (!msg || !msg.type) return;
   try {
-    if (msg.type === 'insert') {
+    if (msg.type === 'insert' || msg.type === 'insert-svg') {
       insertPattern(msg);
     } else if (msg.type === 'replace') {
       replacePattern(msg);
@@ -126,7 +136,7 @@ figma.ui.onmessage = async (msg) => {
       figma.notify(msg.message);
     }
   } catch (err) {
-    figma.notify(`Atom Pattern error: ${err && err.message ? err.message : err}`, { error: true });
+    figma.notify(`Anou Pattern error: ${err && err.message ? err.message : err}`, { error: true });
   }
 };
 

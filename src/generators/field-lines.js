@@ -7,7 +7,7 @@
  */
 
 import { Scene } from '../scene.js';
-import { applyPlaneTilt, Vec2 } from '../math.js';
+import { Vec2 } from '../math.js';
 
 export function normalizeFieldLinesSubMode(subMode) {
   if (subMode === 'parallel_ribbon') return 'parallel_ribbon';
@@ -20,16 +20,11 @@ export function generateFieldLines(prng, controls = {}) {
     complexity = 0.5,
     symmetry = 0.5,
     focus = 0.5,
-    depthTilt = false,
     annotations = false,
     subMode
   } = controls;
 
   const mode = normalizeFieldLinesSubMode(subMode);
-  const tiltAngle = prng.range(0, Math.PI);
-  const squash = prng.range(0.62, 0.85);
-  const shear = prng.range(-0.10, 0.10);
-  const transformPt = (pt) => depthTilt ? applyPlaneTilt(pt, tiltAngle, squash, shear, { x: 0, y: 0 }) : pt;
 
   if (mode === 'parallel_ribbon') {
     // Optical caustic density: N in [32, 48], u_i = sin^2((pi * i) / (2 * N))
@@ -65,7 +60,7 @@ export function generateFieldLines(prng, controls = {}) {
         const ly = yBase + Math.sin(phase) * waveAmp * 0.45;
         const lz = Math.cos(phase);
 
-        const pt = transformPt({ x: lx * cosR - ly * sinR, y: lx * sinR + ly * cosR });
+        const pt = { x: lx * cosR - ly * sinR, y: lx * sinR + ly * cosR };
         trackBound(pt);
 
         if (lz >= -0.05) {
@@ -153,7 +148,7 @@ export function generateFieldLines(prng, controls = {}) {
     };
 
     for (const pole of poles) {
-      const tp = transformPt(pole);
+      const tp = pole;
       scene.addExclusionHalo(tp.x, tp.y, 8);
     }
 
@@ -182,7 +177,7 @@ export function generateFieldLines(prng, controls = {}) {
         }
         if (pts.length < 4) continue;
 
-        const transformed = pts.map(transformPt);
+        const transformed = pts;
         for (const tp of transformed) {
           minX = Math.min(minX, tp.x); minY = Math.min(minY, tp.y);
           maxX = Math.max(maxX, tp.x); maxY = Math.max(maxY, tp.y);
@@ -209,7 +204,7 @@ export function generateFieldLines(prng, controls = {}) {
     }
 
     for (const pole of poles) {
-      const tp = transformPt(pole);
+      const tp = pole;
       scene.addDot(tp.x, tp.y, pole.q > 0 ? 3.8 : 3.0, {
         filled: pole.q > 0,
         role: 'node',

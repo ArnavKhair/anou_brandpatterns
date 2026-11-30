@@ -10,7 +10,7 @@
  */
 
 import { Scene } from '../scene.js';
-import { sampleArc, applyPlaneTilt, Vec2 } from '../math.js';
+import { sampleArc, Vec2 } from '../math.js';
 
 export function normalizeTangentSubMode(subMode) {
   if (subMode === 'golden_construction') return 'golden_construction';
@@ -23,24 +23,15 @@ export function generateTangentChain(prng, controls = {}) {
     complexity = 0.5,
     symmetry = 0.5,
     focus = 0.5,
-    depthTilt = false,
     annotations = false,
     subMode
   } = controls;
 
   const mode = normalizeTangentSubMode(subMode);
-  const tiltAngle = prng.range(0, Math.PI);
-  const squash = prng.range(0.62, 0.86);
-  const shear = prng.range(-0.10, 0.10);
-  const transformPt = (pt) => depthTilt ? applyPlaneTilt(pt, tiltAngle, squash, shear, { x: 0, y: 0 }) : pt;
 
   const emitCircle = (cx, cy, r, opts = {}) => {
     if (r < 3) return;
-    if (!depthTilt) {
-      scene.addCircle(cx, cy, r, opts);
-    } else {
-      scene.addPath(sampleArc(cx, cy, r, 0, Math.PI * 2, 72).map(transformPt), { ...opts, isClosed: true });
-    }
+    scene.addCircle(cx, cy, r, opts);
   };
 
   if (mode === 'circle_packing') {
@@ -100,7 +91,7 @@ export function generateTangentChain(prng, controls = {}) {
 
     // Crisp nodes at exact tangency points (zero straight lines)
     for (const tp of touchPoints) {
-      const p = transformPt(tp);
+      const p = tp;
       scene.addDot(p.x, p.y, 2.8, { filled: true, role: 'node' });
     }
 
@@ -127,8 +118,8 @@ export function generateTangentChain(prng, controls = {}) {
     // Clean diagonal construction rays extending to the enclosing circle
     for (let c = 0; c < 4; c++) {
       const ang = baseRot + Math.PI * 0.25 + c * Math.PI * 0.5;
-      const p1 = transformPt({ x: 0, y: 0 });
-      const p2 = transformPt({ x: enclosingR * Math.cos(ang), y: enclosingR * Math.sin(ang) });
+      const p1 = { x: 0, y: 0 };
+      const p2 = { x: enclosingR * Math.cos(ang), y: enclosingR * Math.sin(ang) };
       scene.addPath([p1, p2], { role: 'guide', isPolygonal: true, zPriority: 1 });
     }
 
@@ -142,7 +133,7 @@ export function generateTangentChain(prng, controls = {}) {
         { x: currentHalf, y: -currentHalf },
         { x: currentHalf, y: currentHalf },
         { x: -currentHalf, y: currentHalf }
-      ].map(p => transformPt(Vec2.rotate(p, currentRot)));
+      ].map(p => Vec2.rotate(p, currentRot));
 
       scene.addPath(corners, {
         role: i % 2 === 1 ? 'guide' : 'primary',
@@ -163,15 +154,10 @@ export function generateTangentChain(prng, controls = {}) {
       const arcStart = currentRot + cornerIdx * (Math.PI * 0.5);
       const isAccent = (i === 0);
 
-      if (!depthTilt) {
-        scene.addArc(pivot.x, pivot.y, currentHalf * 2, currentHalf * 2, arcStart, arcStart + Math.PI * 0.5, 0, {
-          role: isAccent ? 'accent' : 'primary',
-          zPriority: isAccent ? 8 : 6
-        });
-      } else {
-        const arcPts = sampleArc(pivot.x, pivot.y, currentHalf * 2, arcStart, arcStart + Math.PI * 0.5, 32).map(transformPt);
-        scene.addPath(arcPts, { role: isAccent ? 'accent' : 'primary', zPriority: isAccent ? 8 : 6 });
-      }
+      scene.addArc(pivot.x, pivot.y, currentHalf * 2, currentHalf * 2, arcStart, arcStart + Math.PI * 0.5, 0, {
+        role: isAccent ? 'accent' : 'primary',
+        zPriority: isAccent ? 8 : 6
+      });
 
       currentHalf *= scaleStep;
       currentRot += alpha;
@@ -182,7 +168,7 @@ export function generateTangentChain(prng, controls = {}) {
 
   if (annotations) {
     const b = scene.coreBounds;
-    scene.addPath([transformPt({ x: b.minX, y: 0 }), transformPt({ x: b.maxX, y: 0 })], {
+    scene.addPath([{ x: b.minX, y: 0 }, { x: b.maxX, y: 0 }], {
       role: 'annotation',
       isPolygonal: true,
       zPriority: 1

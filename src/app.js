@@ -2,7 +2,7 @@
  * Main Application Controller (Phase 1 Analytic Pipeline)
  */
 
-import { createPRNG, normalizeFramingMode } from './math.js';
+import { createPRNG } from './math.js';
 import { GENERATOR_FAMILIES, generateScene, getDefaultSubMode, normalizeSubMode } from './generators/index.js';
 import { runFinishPipeline } from './finish-pipeline.js';
 import { writeSVG } from './svg-writer.js';
@@ -21,11 +21,9 @@ export class App {
     this.locks = {
       family: false,
       subMode: false,
-      framingPreset: false,
       complexity: false,
       symmetry: false,
       focus: false,
-      depthTilt: false,
       annotations: false,
       roughness: false,
       lineBreaks: false,
@@ -71,7 +69,6 @@ export class App {
       familyLockBtn: document.getElementById('family-lock-btn'),
       subModeWrap: document.getElementById('submode-wrap'),
       subModePills: document.getElementById('submode-pills'),
-      framingPills: document.getElementById('framing-pills'),
 
       seedBadge: document.getElementById('seed-badge'),
       layerCountBadge: document.getElementById('layer-count-badge'),
@@ -86,7 +83,6 @@ export class App {
       symmetryVal: document.getElementById('symmetry-val'),
       focusSlider: document.getElementById('focus-slider'),
       focusVal: document.getElementById('focus-val'),
-      depthTiltCheck: document.getElementById('depth-tilt-check'),
       annotationsCheck: document.getElementById('annotations-check'),
 
       roughnessSlider: document.getElementById('roughness-slider'),
@@ -170,15 +166,6 @@ export class App {
       this.rebuildScene();
     });
 
-    // Framing pills
-    this.dom.framingPills.querySelectorAll('.seg-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.currentDesign.controls.framingPreset = btn.dataset.framing;
-        this.syncFramingPills();
-        this.rebuildScene();
-      });
-    });
-
     // Lock toggles
     this.dom.lockButtons.forEach(btn => {
       btn.addEventListener('click', (e) => {
@@ -203,11 +190,6 @@ export class App {
       el.addEventListener('change', () => {
         this.scheduleKnockoutFlush();
       });
-    });
-
-    this.dom.depthTiltCheck.addEventListener('change', () => {
-      this.currentDesign.controls.depthTilt = this.dom.depthTiltCheck.checked;
-      this.rebuildScene();
     });
 
     this.dom.annotationsCheck.addEventListener('change', () => {
@@ -336,8 +318,7 @@ export class App {
         seed: state.seed || 123456,
         controls: {
           ...state.params,
-          subMode,
-          framingPreset: normalizeFramingMode(state.params?.framingPreset)
+          subMode
         },
         mood: 'Restored SVG',
         isWildcard: false
@@ -420,13 +401,6 @@ export class App {
     this.updateNavButtons();
   }
 
-  syncFramingPills() {
-    const mode = normalizeFramingMode(this.currentDesign.controls.framingPreset);
-    this.dom.framingPills.querySelectorAll('.seg-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.framing === mode);
-    });
-  }
-
   syncSubModePills() {
     const fam = GENERATOR_FAMILIES[this.currentDesign.family];
     const subModes = fam?.subModes || [];
@@ -457,7 +431,6 @@ export class App {
     const c = this.currentDesign.controls;
     this.dom.familySelect.value = this.currentDesign.family;
     this.syncSubModePills();
-    this.syncFramingPills();
 
     this.dom.complexitySlider.value = c.complexity;
     this.dom.complexityVal.textContent = c.complexity.toFixed(2);
@@ -466,7 +439,6 @@ export class App {
     this.dom.focusSlider.value = c.focus;
     this.dom.focusVal.textContent = c.focus.toFixed(2);
 
-    this.dom.depthTiltCheck.checked = !!c.depthTilt;
     this.dom.annotationsCheck.checked = !!c.annotations;
 
     this.dom.roughnessSlider.value = c.roughness ?? 0;
@@ -632,11 +604,9 @@ export class App {
           seed: fav.seed,
           controls: {
             subMode: normalizeSubMode(fav.family, fav.subMode),
-            framingPreset: normalizeFramingMode(fav.framingPreset),
             complexity: fav.complexity,
             symmetry: fav.symmetry,
             focus: fav.focus,
-            depthTilt: fav.depthTilt,
             annotations: fav.annotations,
             roughness: fav.roughness ?? 0,
             lineBreaks: fav.lineBreaks ?? 0,

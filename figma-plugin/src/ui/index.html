@@ -2,90 +2,151 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Atom Pattern Generator</title>
+  <title>Anou Pattern Generator</title>
   <style>/*__CSS__*/</style>
 </head>
 <body>
-  <div class="app">
-    <!-- Style row -->
-    <section class="style-row">
-      <div class="field-row">
-        <select id="family-select" class="select" title="Pattern family"></select>
-        <button class="lock-btn" data-control="family" title="Keep this family on Next" aria-pressed="false"></button>
-        <div class="menu-wrap">
-          <button id="menu-btn" class="icon-btn" title="More">⋯</button>
-          <div id="menu" class="menu hidden">
-            <button id="reset-profile-btn" class="menu-item danger">Reset taste profile</button>
+  <div class="app" data-theme="light">
+    <!-- Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Plugin sections">
+      <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-generator" id="tab-generator" data-tab="generator">Generator</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-saved" id="tab-saved" data-tab="saved">Saved <span id="saved-count" class="tab-count"></span></button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-preselected" id="tab-preselected" data-tab="preselected">Pre-Selected</button>
+    </nav>
+
+    <!-- Generator -->
+    <section class="panel split" id="panel-generator" role="tabpanel" aria-labelledby="tab-generator">
+      <div class="main">
+        <header class="pattern-title">
+          <div class="title-text">
+            <h1 id="pattern-name">Pattern</h1>
+            <p id="seed-label" class="seed">#000000</p>
+          </div>
+          <button id="save-btn" class="btn btn-secondary btn-save" aria-pressed="false" title="Save this pattern and teach Next your taste (S)">
+            <span class="icon" data-icon="star"></span><span id="save-label">Save</span>
+          </button>
+        </header>
+
+        <ul id="tags" class="tags" aria-label="Settings used for this pattern"></ul>
+
+        <div class="swatches" role="radiogroup" aria-label="Pattern colors">
+          <button class="swatch" role="radio" data-theme="light" aria-label="Light" data-icon="swatch-light"></button>
+          <button class="swatch" role="radio" data-theme="amber" aria-label="Amber" data-icon="swatch-amber"></button>
+          <button class="swatch" role="radio" data-theme="dark" aria-label="Dark" data-icon="swatch-dark"></button>
+        </div>
+
+        <div class="controls" id="controls">
+          <div class="group" id="group-composition">
+            <h2>Composition</h2>
+            <div class="composition-rows">
+              <div class="slider" data-key="complexity" data-min="0" data-max="1" data-step="0.01" data-label="Complexity" data-rebuild="1"></div>
+              <div class="slider" data-key="symmetry" data-min="0" data-max="1" data-step="0.01" data-label="Symmetry" data-rebuild="1"></div>
+              <div class="slider" data-key="focus" data-min="0" data-max="1" data-step="0.01" data-label="Focus" data-rebuild="1"></div>
+              <label class="toggle" id="annotations-row"><input type="checkbox" id="annotations-check"><span>Annotations</span></label>
+              <p id="unused-note" class="unused-note"></p>
+            </div>
+          </div>
+
+          <div class="group">
+            <h2>Stroke</h2>
+            <div class="slider" data-key="strokeWeight" data-min="0.6" data-max="6" data-step="0.1" data-label="Weight" data-unit="px"></div>
+          </div>
+
+          <div class="group">
+            <h2>Finish</h2>
+            <div class="finish-grid">
+              <div class="slider compact" data-key="weightVariation" data-min="0" data-max="1" data-step="0.01" data-label="Weight variation"></div>
+              <div class="slider compact" data-key="roughness" data-min="0" data-max="1" data-step="0.01" data-label="Roughness"></div>
+              <div class="slider compact" data-key="lineBreaks" data-min="0" data-max="1" data-step="0.01" data-label="Line breaks"></div>
+              <div class="slider compact" data-key="overshoot" data-min="0" data-max="1" data-step="0.01" data-label="Overshoot"></div>
+            </div>
           </div>
         </div>
       </div>
-      <div class="field-row" id="submode-wrap">
-        <div id="submode-pills" class="seg"></div>
-        <button class="lock-btn" data-control="subMode" title="Keep this sub-style on Next" aria-pressed="false"></button>
-      </div>
-      <div class="field-row">
-        <div id="framing-pills" class="seg">
-          <button class="seg-btn" data-framing="CENTERED EMBLEM">Centered</button>
-          <button class="seg-btn" data-framing="OFF-AXIS FOCAL">Off-axis</button>
+
+      <div class="side">
+        <div class="stack">
+          <div class="preview behind behind-2" id="behind-2" aria-hidden="true"></div>
+          <div class="preview behind behind-1" id="behind-1" aria-hidden="true"></div>
+          <div class="preview front" id="preview" role="img" aria-label="Pattern preview">
+            <div class="preview-art"></div>
+            <span class="preview-chip hidden"></span>
+          </div>
         </div>
-        <button class="lock-btn" data-control="framingPreset" title="Keep this framing on Next" aria-pressed="false"></button>
+        <div class="actions">
+          <button id="insert-btn" class="btn btn-primary" title="Put this pattern on the canvas, fitted to the selected frame">Insert</button>
+          <button id="insert-new-btn" class="btn btn-ghost hidden" title="Insert a new copy instead of replacing the selection">Insert new</button>
+          <span class="spacer"></span>
+          <button id="back-btn" class="btn btn-secondary" title="Previous pattern (←)" disabled>
+            <span class="icon" data-icon="arrow-uturn-left"></span>Previous
+          </button>
+          <button id="next-btn" class="btn btn-secondary" title="Next pattern (Space)">
+            <span class="icon" data-icon="arrow-uturn-right"></span>Next
+          </button>
+        </div>
       </div>
     </section>
 
-    <!-- Preview -->
-    <div class="preview">
-      <div id="preview-svg" class="preview-svg"></div>
-      <span id="seed-label" class="seed-label">#000000</span>
-      <span id="editing-label" class="editing-label hidden">Editing selection</span>
-    </div>
+    <!-- Saved -->
+    <section class="panel split library hidden" id="panel-saved" role="tabpanel" aria-labelledby="tab-saved" data-library="saved">
+      <div class="main library-list">
+        <div class="list-head">
+          <p class="list-hint">Saved patterns teach Next what you like.</p>
+        </div>
+        <div class="grid" data-role="grid"></div>
+        <p class="empty" data-role="empty">Nothing saved yet. Press Save on a pattern you like, and Next will lean toward it.</p>
+        <div class="list-foot">
+          <button id="reset-profile-btn" class="btn btn-ghost">Reset taste profile</button>
+        </div>
+      </div>
+      <div class="side">
+        <div class="stack">
+          <div class="preview front" role="img" aria-label="Saved pattern preview">
+            <div class="preview-art"></div>
+            <span class="preview-chip hidden"></span>
+            <p class="preview-empty">Pick a saved pattern to preview it here.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" data-role="insert" disabled title="Put this pattern on the canvas, fitted to the selected frame">Insert</button>
+          <span class="spacer"></span>
+          <div class="swatches swatches-sm" role="radiogroup" aria-label="Pattern colors">
+            <button class="swatch" role="radio" data-theme="light" aria-label="Light" data-icon="swatch-light"></button>
+            <button class="swatch" role="radio" data-theme="amber" aria-label="Amber" data-icon="swatch-amber"></button>
+            <button class="swatch" role="radio" data-theme="dark" aria-label="Dark" data-icon="swatch-dark"></button>
+          </div>
+        </div>
+      </div>
+    </section>
 
-    <!-- Nav -->
-    <nav class="nav-row">
-      <button id="back-btn" class="icon-btn" title="Back (←)" disabled>←</button>
-      <button id="forward-btn" class="icon-btn" title="Forward" disabled>→</button>
-      <button id="pin-btn" class="btn btn-secondary" title="Pin & teach your taste profile (S)">★ Pin</button>
-      <button id="next-btn" class="btn btn-secondary btn-grow" title="Next pattern (Space)">Next →</button>
-    </nav>
-
-    <!-- Primary action -->
-    <div class="action-row">
-      <button id="insert-btn" class="btn btn-primary btn-grow">Insert</button>
-      <button id="insert-new-btn" class="btn btn-secondary hidden">Insert new</button>
-    </div>
-
-    <div class="scroll">
-      <!-- Composition -->
-      <section class="group">
-        <h2>Composition</h2>
-        <div class="slider" data-key="complexity" data-min="0" data-max="1" data-step="0.01" data-label="Complexity" data-rebuild="1"></div>
-        <div class="slider" data-key="symmetry" data-min="0" data-max="1" data-step="0.01" data-label="Symmetry" data-rebuild="1"></div>
-        <div class="slider" data-key="focus" data-min="0" data-max="1" data-step="0.01" data-label="Focus" data-rebuild="1"></div>
-        <label class="toggle"><input type="checkbox" id="depth-tilt-check"><span>Depth / 3D tilt</span></label>
-        <label class="toggle"><input type="checkbox" id="annotations-check"><span>Annotations</span></label>
-      </section>
-
-      <!-- Stroke -->
-      <section class="group">
-        <h2>Stroke</h2>
-        <div class="slider" data-key="strokeWeight" data-min="0.6" data-max="6" data-step="0.1" data-label="Weight" data-unit="px"></div>
-      </section>
-
-      <!-- Advanced -->
-      <details class="group advanced">
-        <summary><h2>Advanced</h2></summary>
-        <div class="slider" data-key="weightVariation" data-min="0" data-max="1" data-step="0.01" data-label="Weight variation"></div>
-        <div class="slider" data-key="roughness" data-min="0" data-max="1" data-step="0.01" data-label="Roughness"></div>
-        <div class="slider" data-key="lineBreaks" data-min="0" data-max="1" data-step="0.01" data-label="Line breaks"></div>
-        <div class="slider" data-key="overshoot" data-min="0" data-max="1" data-step="0.01" data-label="Overshoot"></div>
-      </details>
-
-      <!-- Pins -->
-      <section class="group">
-        <h2>Pins <span id="pins-count" class="count">0</span></h2>
-        <div id="pins-grid" class="pins-grid"></div>
-        <p id="pins-empty" class="empty">Pin patterns you like. Next will learn from them.</p>
-      </section>
-    </div>
+    <!-- Pre-Selected -->
+    <section class="panel split library hidden" id="panel-preselected" role="tabpanel" aria-labelledby="tab-preselected" data-library="preselected">
+      <div class="main library-list">
+        <div class="list-head">
+          <p class="list-hint">Hand-picked reference patterns.</p>
+        </div>
+        <div class="grid" data-role="grid"></div>
+        <p class="empty" data-role="empty">No pre-selected patterns yet. Add .svg files to <code>figma-plugin/src/pre-selected/</code> and rebuild the plugin.</p>
+      </div>
+      <div class="side">
+        <div class="stack">
+          <div class="preview front" role="img" aria-label="Pre-selected pattern preview">
+            <div class="preview-art"></div>
+            <span class="preview-chip hidden"></span>
+            <p class="preview-empty">Pick a pattern to preview it here.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" data-role="insert" disabled title="Put this pattern on the canvas, fitted to the selected frame">Insert</button>
+          <span class="spacer"></span>
+          <div class="swatches swatches-sm" role="radiogroup" aria-label="Pattern colors">
+            <button class="swatch" role="radio" data-theme="light" aria-label="Light" data-icon="swatch-light"></button>
+            <button class="swatch" role="radio" data-theme="amber" aria-label="Amber" data-icon="swatch-amber"></button>
+            <button class="swatch" role="radio" data-theme="dark" aria-label="Dark" data-icon="swatch-dark"></button>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script>/*__JS__*/</script>

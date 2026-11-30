@@ -3,11 +3,11 @@
  *
  * - roughness, lineBreaks, and overshoot default to 0.0 across all mood profiles & wildcard
  *   so Next Pattern always produces razor-sharp vector output unless manually adjusted.
- * - Supports only CENTERED EMBLEM and OFF-AXIS FOCAL framing modes.
+ * - Every pattern is centered; there is no framing choice and no depth tilt.
  * - Supports subMode & family locking.
  */
 
-import { createPRNG, normalizeFramingMode } from './math.js';
+import { createPRNG } from './math.js';
 import { INITIAL_REFERENCES } from './initial-references.js';
 import { GENERATOR_FAMILIES, getDefaultSubMode, normalizeSubMode } from './generators/index.js';
 
@@ -18,29 +18,25 @@ export const MOOD_PROFILES = [
     name: 'Stark Minimal',
     complexity: 0.25, symmetry: 0.90, focus: 0.80,
     roughness: 0.00, lineBreaks: 0.00, strokeWeight: 2.0, weightVariation: 0.00, overshoot: 0.00,
-    depthTilt: false, annotations: false,
-    framing: ['CENTERED EMBLEM', 'OFF-AXIS FOCAL']
+    annotations: false
   },
   {
     name: 'Swiss Architectural',
     complexity: 0.55, symmetry: 0.88, focus: 0.70,
     roughness: 0.00, lineBreaks: 0.00, strokeWeight: 1.2, weightVariation: 0.00, overshoot: 0.00,
-    depthTilt: false, annotations: true,
-    framing: ['CENTERED EMBLEM', 'OFF-AXIS FOCAL']
+    annotations: true
   },
   {
     name: 'Luminous Optical',
     complexity: 0.82, symmetry: 0.80, focus: 0.75,
     roughness: 0.00, lineBreaks: 0.00, strokeWeight: 0.8, weightVariation: 0.00, overshoot: 0.00,
-    depthTilt: false, annotations: false,
-    framing: ['CENTERED EMBLEM', 'OFF-AXIS FOCAL']
+    annotations: false
   },
   {
     name: 'Scientific Plate',
     complexity: 0.65, symmetry: 0.45, focus: 0.55,
     roughness: 0.00, lineBreaks: 0.00, strokeWeight: 1.4, weightVariation: 0.00, overshoot: 0.00,
-    depthTilt: true, annotations: true,
-    framing: ['OFF-AXIS FOCAL', 'CENTERED EMBLEM']
+    annotations: true
   }
 ];
 
@@ -56,7 +52,13 @@ const SLIDER_KEYS = [
 ];
 
 const ZERO_DEFAULT_TEXTURE_KEYS = new Set(['roughness', 'lineBreaks', 'overshoot', 'weightVariation']);
-const CHECKBOX_KEYS = ['depthTilt', 'annotations'];
+const CHECKBOX_KEYS = ['annotations'];
+
+/** Drops settings that no longer exist (depth tilt, framing) from older saved designs. */
+function normalizeSavedDesign(d) {
+  const { depthTilt, framingPreset, ...rest } = d;
+  return { ...rest, subMode: normalizeSubMode(d.family, d.subMode) };
+}
 
 export class TasteProfileManager {
   /**
@@ -140,11 +142,9 @@ export class TasteProfileManager {
       family: design.family,
       subMode: normalizeSubMode(design.family, design.controls.subMode),
       seed: design.seed,
-      framingPreset: normalizeFramingMode(design.controls.framingPreset),
       complexity: design.controls.complexity,
       symmetry: design.controls.symmetry,
       focus: design.controls.focus,
-      depthTilt: !!design.controls.depthTilt,
       annotations: !!design.controls.annotations,
       roughness: design.controls.roughness ?? 0,
       lineBreaks: design.controls.lineBreaks ?? 0,
@@ -263,15 +263,6 @@ export class TasteProfileManager {
       controls.subMode = getDefaultSubMode(family);
     }
 
-    // Framing mode sampling
-    if (locks.framingPreset && currentValues.framingPreset) {
-      controls.framingPreset = normalizeFramingMode(currentValues.framingPreset);
-    } else {
-      controls.framingPreset = mood && mood.framing
-        ? prng.choice(mood.framing)
-        : prng.choice(['CENTERED EMBLEM', 'OFF-AXIS FOCAL']);
-    }
-
     return controls;
   }
 
@@ -308,10 +299,6 @@ export class TasteProfileManager {
       controls.subMode = getDefaultSubMode(family);
     }
 
-    controls.framingPreset = (locks.framingPreset && currentValues.framingPreset)
-      ? normalizeFramingMode(currentValues.framingPreset)
-      : prng.choice(['CENTERED EMBLEM', 'OFF-AXIS FOCAL']);
-
     return controls;
   }
 
@@ -346,11 +333,7 @@ export class TasteProfileManager {
     try {
       const data = JSON.parse(jsonString);
       if (Array.isArray(data.savedDesigns)) {
-        this.savedDesigns = data.savedDesigns.map(d => ({
-          ...d,
-          subMode: normalizeSubMode(d.family, d.subMode),
-          framingPreset: normalizeFramingMode(d.framingPreset)
-        }));
+        this.savedDesigns = data.savedDesigns.map(normalizeSavedDesign);
       }
       if (data.familyNudges) {
         this.familyNudges = data.familyNudges;
@@ -387,11 +370,7 @@ export class TasteProfileManager {
   hydrate(parsed) {
     if (!parsed) return;
     if (Array.isArray(parsed.savedDesigns)) {
-      this.savedDesigns = parsed.savedDesigns.map(d => ({
-        ...d,
-        subMode: normalizeSubMode(d.family, d.subMode),
-        framingPreset: normalizeFramingMode(d.framingPreset)
-      }));
+      this.savedDesigns = parsed.savedDesigns.map(normalizeSavedDesign);
     }
     if (parsed.familyNudges) {
       this.familyNudges = parsed.familyNudges;

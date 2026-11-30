@@ -15,9 +15,8 @@ const PRESETS = [
     seed: 101,
     controls: {
       complexity: 0.25, symmetry: 0.92, focus: 0.80,
-      depthTilt: false, annotations: false,
-      roughness: 0.0, lineBreaks: 0.0, strokeWeight: 2.0, weightVariation: 0.0, overshoot: 0.0,
-      framingPreset: 'Centered Emblem'
+      annotations: false,
+      roughness: 0.0, lineBreaks: 0.0, strokeWeight: 2.0, weightVariation: 0.0, overshoot: 0.0
     }
   },
   {
@@ -25,9 +24,8 @@ const PRESETS = [
     seed: 202,
     controls: {
       complexity: 0.55, symmetry: 0.94, focus: 0.72,
-      depthTilt: false, annotations: true,
-      roughness: 0.02, lineBreaks: 0.0, strokeWeight: 1.3, weightVariation: 0.04, overshoot: 0.22,
-      framingPreset: 'Centered Emblem'
+      annotations: true,
+      roughness: 0.02, lineBreaks: 0.0, strokeWeight: 1.3, weightVariation: 0.04, overshoot: 0.22
     }
   },
   {
@@ -35,39 +33,35 @@ const PRESETS = [
     seed: 303,
     controls: {
       complexity: 0.86, symmetry: 0.82, focus: 0.75,
-      depthTilt: false, annotations: false,
-      roughness: 0.02, lineBreaks: 0.0, strokeWeight: 0.75, weightVariation: 0.28, overshoot: 0.0,
-      framingPreset: 'Centered Emblem'
+      annotations: false,
+      roughness: 0.02, lineBreaks: 0.0, strokeWeight: 0.75, weightVariation: 0.28, overshoot: 0.0
     }
   },
   {
-    label: 'Asymmetric Cropped',
+    label: 'Asymmetric',
     seed: 404,
     controls: {
       complexity: 0.65, symmetry: 0.30, focus: 0.55,
-      depthTilt: false, annotations: true,
-      roughness: 0.04, lineBreaks: 0.04, strokeWeight: 1.5, weightVariation: 0.14, overshoot: 0.10,
-      framingPreset: 'Macro Edge-Crop'
+      annotations: true,
+      roughness: 0.04, lineBreaks: 0.04, strokeWeight: 1.5, weightVariation: 0.14, overshoot: 0.10
     }
   },
   {
-    label: 'Tilted 3D Plate',
+    label: 'Rough Plate',
     seed: 505,
     controls: {
       complexity: 0.60, symmetry: 0.58, focus: 0.60,
-      depthTilt: true, annotations: true,
-      roughness: 0.12, lineBreaks: 0.08, strokeWeight: 1.4, weightVariation: 0.15, overshoot: 0.12,
-      framingPreset: 'Off-Axis Focal'
+      annotations: true,
+      roughness: 0.12, lineBreaks: 0.08, strokeWeight: 1.4, weightVariation: 0.15, overshoot: 0.12
     }
   },
   {
-    label: 'Corner Bleed',
+    label: 'Heavy Asymmetric',
     seed: 606,
     controls: {
       complexity: 0.74, symmetry: 0.45, focus: 0.50,
-      depthTilt: true, annotations: false,
-      roughness: 0.03, lineBreaks: 0.0, strokeWeight: 1.7, weightVariation: 0.12, overshoot: 0.05,
-      framingPreset: 'Corner Bleed'
+      annotations: false,
+      roughness: 0.03, lineBreaks: 0.0, strokeWeight: 1.7, weightVariation: 0.12, overshoot: 0.05
     }
   }
 ];

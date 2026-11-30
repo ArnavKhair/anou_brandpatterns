@@ -1,6 +1,6 @@
 /**
  * Phase 1 QA Verification CLI (`npm run qa:samples`)
- * Generates 2 fixed seeds per generator/sub-mode across CENTERED EMBLEM & OFF-AXIS FOCAL
+ * Generates 2 fixed seeds per generator/sub-mode (every pattern is centered)
  * and verifies:
  * 1. Low Anchor Counts (< 400 typical anchors) & native <circle>/<ellipse> preservation
  * 2. Zero Core Clipping (coreBounds strictly inside [0, 1000] x [0, 1000])
@@ -15,7 +15,6 @@ import { writeSVG } from './src/svg-writer.js';
 import { TasteProfileManager } from './src/taste-profile.js';
 
 const FIXED_SEEDS = [104729, 224737];
-const FRAMINGS = ['CENTERED EMBLEM', 'OFF-AXIS FOCAL'];
 
 let failures = 0;
 let totalSamples = 0;
@@ -28,8 +27,8 @@ function check(cond, msg) {
 }
 
 console.log('🔍 Running Phase 1 QA Samples Verification...\n');
-console.log('Family / SubMode                      | Framing          | Anchors | Circles | Ellipses | Paths | CoreBounds OK');
-console.log('--------------------------------------|------------------|---------|---------|----------|-------|--------------');
+console.log('Family / SubMode                      | Anchors | Circles | Ellipses | Paths | CoreBounds OK');
+console.log('--------------------------------------|---------|---------|----------|-------|--------------');
 
 const taste = new TasteProfileManager();
 
@@ -39,16 +38,14 @@ for (const [famId, fam] of Object.entries(GENERATOR_FAMILIES)) {
   for (const subMode of subModes) {
     for (let sIdx = 0; sIdx < FIXED_SEEDS.length; sIdx++) {
       const seed = FIXED_SEEDS[sIdx];
-      const framingPreset = FRAMINGS[sIdx % FRAMINGS.length];
       totalSamples++;
 
       const nextSample = taste.generateNext({
         family: true,
-        subMode: true,
-        framingPreset: true
+        subMode: true
       }, {
         family: famId,
-        controls: { subMode, framingPreset, complexity: 0.5, symmetry: 0.7, focus: 0.6 }
+        controls: { subMode, complexity: 0.5, symmetry: 0.7, focus: 0.6 }
       }, createPRNG(seed));
 
       const controls = {
@@ -56,10 +53,8 @@ for (const [famId, fam] of Object.entries(GENERATOR_FAMILIES)) {
         complexity: 0.5,
         symmetry: 0.7,
         focus: 0.6,
-        depthTilt: false,
         annotations: false,
-        subMode,
-        framingPreset
+        subMode
       };
 
       // 3. Verify clean default finish
@@ -72,7 +67,7 @@ for (const [famId, fam] of Object.entries(GENERATOR_FAMILIES)) {
       const boundsOk = cb &&
         cb.minX >= -0.5 && cb.minY >= -0.5 &&
         cb.maxX <= 1000.5 && cb.maxY <= 1000.5;
-      check(boundsOk, `${famId}/${subMode} (${framingPreset}) coreBounds inside [0,1000]: ${JSON.stringify(cb)}`);
+      check(boundsOk, `${famId}/${subMode} coreBounds inside [0,1000]: ${JSON.stringify(cb)}`);
 
       const rendered = runFinishPipeline(scene, controls);
       const svg = writeSVG(rendered, {
@@ -106,9 +101,8 @@ for (const [famId, fam] of Object.entries(GENERATOR_FAMILIES)) {
       }
 
       const label = `${famId}${subMode ? '/' + subMode : ''}`.padEnd(37);
-      const fLabel = framingPreset.padEnd(16);
       console.log(
-        `${label} | ${fLabel} | ${String(anchorCount).padStart(7)} | ${String(circleCount).padStart(7)} | ${String(ellipseCount).padStart(8)} | ${String(pathCount).padStart(5)} | ${boundsOk ? 'OK' : 'CLIP!'}`
+        `${label} | ${String(anchorCount).padStart(7)} | ${String(circleCount).padStart(7)} | ${String(ellipseCount).padStart(8)} | ${String(pathCount).padStart(5)} | ${boundsOk ? 'OK' : 'CLIP!'}`
       );
     }
   }

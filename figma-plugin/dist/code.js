@@ -2,8 +2,9 @@
   // figma-plugin/src/code.js
   var PROFILE_KEY = "atom_taste_profile";
   var STATE_KEY = "atomState";
+  var PRESET_KEY = "atomPreset";
   var CANVAS_SIZE = 1e3;
-  figma.showUI(__html__, { width: 360, height: 680, themeColors: true });
+  figma.showUI(__html__, { width: 756, height: 459, themeColors: false, title: "Anou Pattern Generator" });
   async function init() {
     let profile = null;
     try {
@@ -40,22 +41,26 @@
   function buildNode(msg) {
     const svg = String(msg.svg).replace(/<metadata[^>]*\/>\s*/g, "");
     const node = figma.createNodeFromSvg(svg);
-    node.name = msg.name || "Atom Pattern";
+    node.name = msg.name || "Anou Pattern";
     node.clipsContent = false;
     node.fills = [];
-    node.setPluginData(STATE_KEY, JSON.stringify(msg.state));
+    if (msg.state) node.setPluginData(STATE_KEY, JSON.stringify(msg.state));
+    if (msg.preset) node.setPluginData(PRESET_KEY, String(msg.preset));
     return node;
   }
+  function isOwnPattern(node) {
+    return !!(readAtomState(node) || node.getPluginData(PRESET_KEY));
+  }
   function isContainer(node) {
-    return node && (node.type === "FRAME" || node.type === "COMPONENT" || node.type === "SECTION");
+    return node && (node.type === "FRAME" || node.type === "COMPONENT" || node.type === "SECTION") && !isOwnPattern(node);
   }
   function insertPattern(msg) {
     const node = buildNode(msg);
     const sel = figma.currentPage.selection;
-    const target = sel.length === 1 && isContainer(sel[0]) && !readAtomState(sel[0]) ? sel[0] : null;
+    const target = sel.length === 1 && isContainer(sel[0]) ? sel[0] : null;
     if (target) {
-      const dim = Math.min(target.width, target.height);
-      node.rescale(dim / CANVAS_SIZE);
+      const scale = msg.preset ? Math.min(target.width / node.width, target.height / node.height) : Math.min(target.width, target.height) / CANVAS_SIZE;
+      node.rescale(scale);
       target.appendChild(node);
       node.x = (target.width - node.width) / 2;
       node.y = (target.height - node.height) / 2;
@@ -91,7 +96,7 @@
   figma.ui.onmessage = async (msg) => {
     if (!msg || !msg.type) return;
     try {
-      if (msg.type === "insert") {
+      if (msg.type === "insert" || msg.type === "insert-svg") {
         insertPattern(msg);
       } else if (msg.type === "replace") {
         replacePattern(msg);
@@ -101,7 +106,7 @@
         figma.notify(msg.message);
       }
     } catch (err) {
-      figma.notify(`Atom Pattern error: ${err && err.message ? err.message : err}`, { error: true });
+      figma.notify(`Anou Pattern error: ${err && err.message ? err.message : err}`, { error: true });
     }
   };
   init();

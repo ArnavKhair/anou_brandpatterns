@@ -227,27 +227,6 @@ export class Matrix3D {
   }
 }
 
-// 2D Affine transform (tilt, squash, shear) for flat generators
-export function applyPlaneTilt(pt, tiltAngle, squash, shear, center = { x: 0, y: 0 }) {
-  const x = pt.x - center.x;
-  const y = pt.y - center.y;
-
-  const cos = Math.cos(tiltAngle);
-  const sin = Math.sin(tiltAngle);
-  let rx = x * cos - y * sin;
-  let ry = x * sin + y * cos;
-
-  ry = ry * squash;
-  rx = rx + ry * shear;
-
-  const cosInv = Math.cos(-tiltAngle);
-  const sinInv = Math.sin(-tiltAngle);
-  return {
-    x: rx * cosInv - ry * sinInv + center.x,
-    y: rx * sinInv + ry * cosInv + center.y
-  };
-}
-
 // Curve point sampler utilities (still useful for 3D projection & non-analytic sampling)
 export function sampleArc(cx, cy, r, startAngle, endAngle, numPoints = 64) {
   const points = [];
@@ -600,20 +579,11 @@ export function resamplePolyline(points, step = 5) {
 // Two-Stage Canonical Framing Transform
 // ============================================================================
 
-export const FRAMING_MODES = ['CENTERED EMBLEM', 'OFF-AXIS FOCAL'];
-
-export function normalizeFramingMode(preset) {
-  if (!preset) return 'CENTERED EMBLEM';
-  const upper = String(preset).toUpperCase();
-  if (upper.includes('CENTER')) return 'CENTERED EMBLEM';
-  // Maps Off-Axis Focal, Macro Edge-Crop, Corner Bleed -> OFF-AXIS FOCAL
-  return 'OFF-AXIS FOCAL';
-}
-
-export function applyCanonicalFraming(scene, modeInput, prng = null) {
-  const mode = normalizeFramingMode(modeInput);
-  scene.framingPreset = mode;
-
+/**
+ * Centers the scene's core figure in the viewport and scales it to 74% of the
+ * shorter side. Every pattern is centered: there is no off-axis framing.
+ */
+export function applyCanonicalFraming(scene) {
   const core = scene.coreBounds || scene.computeFallbackBounds();
   const w = Math.max(1e-3, core.maxX - core.minX);
   const h = Math.max(1e-3, core.maxY - core.minY);
@@ -623,36 +593,9 @@ export function applyCanonicalFraming(scene, modeInput, prng = null) {
   const vw = scene.width || 1000;
   const vh = scene.height || 1000;
 
-  let scale = 1;
-  let tx = 0;
-  let ty = 0;
-
-  if (mode === 'CENTERED EMBLEM') {
-    scale = (0.74 * Math.min(vw, vh)) / Math.max(w, h);
-    tx = vw * 0.5 - coreCx * scale;
-    ty = vh * 0.5 - coreCy * scale;
-  } else {
-    // OFF-AXIS FOCAL: 55%–65% of viewport, offset clamped to [-110, 110], zero core clipping
-    const targetSpan = prng ? prng.range(0.55, 0.65) * Math.min(vw, vh) : 0.60 * Math.min(vw, vh);
-    scale = targetSpan / Math.max(w, h);
-
-    const sx = prng ? (prng.boolean() ? 1 : -1) : 1;
-    const sy = prng ? (prng.boolean() ? 1 : -1) : -1;
-    const dx = Math.max(-110, Math.min(110, sx * (prng ? prng.range(50, 110) : 85)));
-    const dy = Math.max(-110, Math.min(110, sy * (prng ? prng.range(45, 110) : 75)));
-
-    const desiredTx = vw * 0.5 + dx - coreCx * scale;
-    const desiredTy = vh * 0.5 + dy - coreCy * scale;
-
-    // Strictly clamp so transformed coreBounds lies inside [0, vw] x [0, vh]
-    const minTx = -core.minX * scale;
-    const maxTx = vw - core.maxX * scale;
-    const minTy = -core.minY * scale;
-    const maxTy = vh - core.maxY * scale;
-
-    tx = Math.max(minTx, Math.min(maxTx, desiredTx));
-    ty = Math.max(minTy, Math.min(maxTy, desiredTy));
-  }
+  const scale = (0.74 * Math.min(vw, vh)) / Math.max(w, h);
+  const tx = vw * 0.5 - coreCx * scale;
+  const ty = vh * 0.5 - coreCy * scale;
 
   const mapPt = (p) => ({ x: p.x * scale + tx, y: p.y * scale + ty });
 
@@ -711,6 +654,6 @@ export function applyCanonicalFraming(scene, modeInput, prng = null) {
     maxY: bleed.maxY * scale + ty
   };
 
-  scene.framingTransform = { mode, scale, tx, ty };
+  scene.framingTransform = { scale, tx, ty };
   return scene;
 }

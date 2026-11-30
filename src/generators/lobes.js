@@ -8,7 +8,7 @@
  */
 
 import { Scene } from '../scene.js';
-import { sampleEllipse, applyPlaneTilt } from '../math.js';
+import { sampleEllipse } from '../math.js';
 
 export function normalizeLobesSubMode(subMode) {
   if (subMode === 'rose' || subMode === 'foreshortened_stack') return subMode;
@@ -21,18 +21,12 @@ export function generateLobes(prng, controls = {}) {
     complexity = 0.5,
     symmetry = 0.75,
     focus = 0.5,
-    depthTilt = false,
     annotations = false,
     subMode
   } = controls;
 
   const mode = normalizeLobesSubMode(subMode);
   const maxR = 230;
-
-  const tiltAngle = prng.range(0, Math.PI);
-  const squash = prng.range(0.62, 0.85);
-  const shear = prng.range(-0.10, 0.10);
-  const transformPt = (pt) => depthTilt ? applyPlaneTilt(pt, tiltAngle, squash, shear, { x: 0, y: 0 }) : pt;
 
   if (mode === 'bowtie_stack') {
     const N = Math.round(32 + complexity * 32); // N in [32, 64]
@@ -51,26 +45,16 @@ export function generateLobes(prng, controls = {}) {
       const ry = R;
       const isAccent = (i === accentIdx || i === N - 1 - accentIdx);
 
-      if (!depthTilt) {
-        scene.addEllipse(0, 0, rx, ry, rot2D, {
-          role: isAccent ? 'accent' : 'primary',
-          strokeWidthOverride: isAccent ? null : 0.65,
-          zPriority: isAccent ? 8 : 5
-        });
-      } else {
-        const pts = sampleEllipse(0, 0, rx, ry, rot2D, 0, Math.PI * 2, 72).map(transformPt);
-        scene.addPath(pts, {
-          role: isAccent ? 'accent' : 'primary',
-          isClosed: true,
-          strokeWidthOverride: isAccent ? null : 0.65,
-          zPriority: isAccent ? 8 : 5
-        });
-      }
+      scene.addEllipse(0, 0, rx, ry, rot2D, {
+        role: isAccent ? 'accent' : 'primary',
+        strokeWidthOverride: isAccent ? null : 0.65,
+        zPriority: isAccent ? 8 : 5
+      });
     }
 
     const sinR = Math.sin(rot2D), cosR = Math.cos(rot2D);
-    const topPole = transformPt({ x: R * sinR, y: -R * cosR });
-    const botPole = transformPt({ x: -R * sinR, y: R * cosR });
+    const topPole = { x: R * sinR, y: -R * cosR };
+    const botPole = { x: -R * sinR, y: R * cosR };
     scene.addStarNode(topPole.x, topPole.y, 5.0, 4, { role: 'node' });
     scene.addStarNode(botPole.x, botPole.y, 5.0, 4, { role: 'node' });
     scene.setBounds({ minX: -R, minY: -R, maxX: R, maxY: R });
@@ -89,26 +73,15 @@ export function generateLobes(prng, controls = {}) {
       const currentCy = baselineY - currentRy;
       const isAccent = (i === accentIdx);
 
-      if (!depthTilt) {
-        scene.addEllipse(0, currentCy, currentRx, currentRy, 0, {
-          role: isAccent ? 'accent' : 'primary',
-          strokeWidthOverride: isAccent ? null : 0.65,
-          allowKnockout: false,
-          zPriority: isAccent ? 8 : 5
-        });
-      } else {
-        const pts = sampleEllipse(0, currentCy, currentRx, currentRy, 0, 0, Math.PI * 2, 72).map(transformPt);
-        scene.addPath(pts, {
-          role: isAccent ? 'accent' : 'primary',
-          isClosed: true,
-          strokeWidthOverride: isAccent ? null : 0.65,
-          allowKnockout: false,
-          zPriority: isAccent ? 8 : 5
-        });
-      }
+      scene.addEllipse(0, currentCy, currentRx, currentRy, 0, {
+        role: isAccent ? 'accent' : 'primary',
+        strokeWidthOverride: isAccent ? null : 0.65,
+        allowKnockout: false,
+        zPriority: isAccent ? 8 : 5
+      });
     }
 
-    const baseDot = transformPt({ x: 0, y: baselineY });
+    const baseDot = { x: 0, y: baselineY };
     scene.addDot(baseDot.x, baseDot.y, 3.2, { filled: true, role: 'node', isGlow: true });
     scene.setBounds({ minX: -rxBase, minY: baselineY - maxR * 1.28, maxX: rxBase, maxY: baselineY });
   } else {
@@ -135,7 +108,7 @@ export function generateLobes(prng, controls = {}) {
         const theta = arcStart + (s / steps) * arcSpan;
         const r = scale * (RBase + aBase * Math.cos(k1 * theta) + bBase * Math.cos(k2 * theta + phi));
         const ang = theta + baseRot;
-        const pt = transformPt({ x: r * Math.cos(ang), y: r * Math.sin(ang) });
+        const pt = { x: r * Math.cos(ang), y: r * Math.sin(ang) };
         points.push(pt);
         if (layer === numLayers) {
           minX = Math.min(minX, pt.x); minY = Math.min(minY, pt.y);
@@ -155,18 +128,18 @@ export function generateLobes(prng, controls = {}) {
       const theta = (t / k1) * Math.PI * 2;
       if (partialArc && (theta < arcStart || theta > arcStart + arcSpan)) continue;
       const r = RBase + aBase * Math.cos(k1 * theta) + bBase * Math.cos(k2 * theta + phi);
-      const pt = transformPt({ x: r * Math.cos(theta + baseRot), y: r * Math.sin(theta + baseRot) });
+      const pt = { x: r * Math.cos(theta + baseRot), y: r * Math.sin(theta + baseRot) };
       scene.addDot(pt.x, pt.y, 2.6, { filled: true, role: 'node' });
     }
 
-    const cPt = transformPt({ x: 0, y: 0 });
+    const cPt = { x: 0, y: 0 };
     scene.addDot(cPt.x, cPt.y, 3.2, { filled: true, role: 'node', isGlow: true });
     scene.setBounds({ minX, minY, maxX, maxY });
   }
 
   if (annotations) {
     const b = scene.coreBounds;
-    scene.addPath([transformPt({ x: b.minX, y: 0 }), transformPt({ x: b.maxX, y: 0 })], {
+    scene.addPath([{ x: b.minX, y: 0 }, { x: b.maxX, y: 0 }], {
       role: 'annotation',
       isPolygonal: true,
       zPriority: 1

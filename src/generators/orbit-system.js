@@ -12,7 +12,7 @@
  */
 
 import { Scene } from '../scene.js';
-import { sampleArc, sampleEllipse, applyPlaneTilt, Vec2 } from '../math.js';
+import { sampleArc, sampleEllipse, Vec2 } from '../math.js';
 
 export function normalizeOrbitSubMode(subMode) {
   if (subMode === 'emblem' || subMode === 'trajectory') return subMode;
@@ -25,23 +25,14 @@ export function generateOrbitSystem(prng, controls = {}) {
     complexity = 0.5,
     symmetry = 0.5,
     focus = 0.5,
-    depthTilt = false,
     annotations = false,
     subMode
   } = controls;
 
   const mode = normalizeOrbitSubMode(subMode);
-  const tiltAngle = prng.range(0, Math.PI);
-  const squash = prng.range(0.62, 0.86);
-  const shear = prng.range(-0.10, 0.10);
-  const transformPt = (pt) => depthTilt ? applyPlaneTilt(pt, tiltAngle, squash, shear, { x: 0, y: 0 }) : pt;
 
   const emitCircle = (cx, cy, r, opts = {}) => {
-    if (!depthTilt) {
-      scene.addCircle(cx, cy, r, opts);
-    } else {
-      scene.addPath(sampleArc(cx, cy, r, 0, Math.PI * 2, 72).map(transformPt), { ...opts, isClosed: true });
-    }
+    scene.addCircle(cx, cy, r, opts);
   };
 
   if (mode === 'keplerian') {
@@ -77,46 +68,25 @@ export function generateOrbitSystem(prng, controls = {}) {
       const cx = sharedFocus.x - cDist * Math.cos(omega);
       const cy = sharedFocus.y - cDist * Math.sin(omega);
 
-      if (!depthTilt) {
-        scene.addEllipse(cx, cy, a, b, omega, {
-          role: 'primary',
-          strokeWidthOverride: 0.7,
-          zPriority: 5
-        });
-      } else {
-        // Polar conic r(θ) = a(1-e^2)/(1 + e*cos(θ - ω))
-        const pts = [];
-        const steps = 84;
-        const latus = a * (1 - e * e);
-        for (let s = 0; s <= steps; s++) {
-          const theta = (s / steps) * Math.PI * 2;
-          const r = latus / (1 + e * Math.cos(theta - omega));
-          pts.push(transformPt({
-            x: sharedFocus.x + r * Math.cos(theta),
-            y: sharedFocus.y + r * Math.sin(theta)
-          }));
-        }
-        scene.addPath(pts, {
-          role: 'primary',
-          isClosed: true,
-          strokeWidthOverride: 0.7,
-          zPriority: 5
-        });
-      }
+      scene.addEllipse(cx, cy, a, b, omega, {
+        role: 'primary',
+        strokeWidthOverride: 0.7,
+        zPriority: 5
+      });
 
       // Subtle orbital node on select ellipses
       if (i % 3 === 0) {
         const thetaNode = omega + prng.range(0.5, 2.2);
         const rNode = (a * (1 - e * e)) / (1 + e * Math.cos(thetaNode - omega));
-        const np = transformPt({
+        const np = {
           x: sharedFocus.x + rNode * Math.cos(thetaNode),
           y: sharedFocus.y + rNode * Math.sin(thetaNode)
-        });
+        };
         scene.addDot(np.x, np.y, 2.2, { filled: true, role: 'node' });
       }
     }
 
-    const tf = transformPt(sharedFocus);
+    const tf = sharedFocus;
     scene.addDot(tf.x, tf.y, 3.6, { filled: true, role: 'node', isGlow: true });
     scene.setBounds({ minX: -boundaryR, minY: -boundaryR, maxX: boundaryR, maxY: boundaryR });
   } else if (mode === 'emblem') {
@@ -124,33 +94,18 @@ export function generateOrbitSystem(prng, controls = {}) {
     // Central sphere: solid outer circle + solid front equator + dotted back equator
     emitCircle(0, 0, sphereR, { role: 'accent', strokeWidthOverride: 1.6, zPriority: 8 });
     const eqRy = sphereR * 0.34;
-    if (!depthTilt) {
-      scene.addArc(0, 0, sphereR, eqRy, 0, Math.PI, 0, {
-        role: 'primary',
-        visibility: 'front',
-        strokeWidthOverride: 1.0,
-        zPriority: 6
-      });
-      scene.addArc(0, 0, sphereR, eqRy, Math.PI, Math.PI * 2, 0, {
-        role: 'primary',
-        visibility: 'back',
-        strokeWidthOverride: 0.8,
-        zPriority: 1
-      });
-    } else {
-      scene.addPath(sampleEllipse(0, 0, sphereR, eqRy, 0, 0, Math.PI, 40).map(transformPt), {
-        role: 'primary',
-        visibility: 'front',
-        strokeWidthOverride: 1.0,
-        zPriority: 6
-      });
-      scene.addPath(sampleEllipse(0, 0, sphereR, eqRy, 0, Math.PI, Math.PI * 2, 40).map(transformPt), {
-        role: 'primary',
-        visibility: 'back',
-        strokeWidthOverride: 0.8,
-        zPriority: 1
-      });
-    }
+    scene.addArc(0, 0, sphereR, eqRy, 0, Math.PI, 0, {
+      role: 'primary',
+      visibility: 'front',
+      strokeWidthOverride: 1.0,
+      zPriority: 6
+    });
+    scene.addArc(0, 0, sphereR, eqRy, Math.PI, Math.PI * 2, 0, {
+      role: 'primary',
+      visibility: 'back',
+      strokeWidthOverride: 0.8,
+      zPriority: 1
+    });
 
     // 3 tilted open arcs with taper metadata + minimal open chevrons
     const orbitRx = 220;
@@ -164,31 +119,22 @@ export function generateOrbitSystem(prng, controls = {}) {
       const endAng = startAng + span;
       const taperCfg = { startSolidRatio: 0.65, endDotSpacing: 6, terminalNodeRadius: 4.5 };
 
-      if (!depthTilt) {
-        scene.addArc(0, 0, orbitRx, orbitRy, startAng, endAng, rot, {
-          role: 'primary',
-          zPriority: 7,
-          taper: taperCfg
-        });
-      } else {
-        const pts = sampleEllipse(0, 0, orbitRx, orbitRy, rot, startAng, endAng, 64).map(transformPt);
-        scene.addPath(pts, {
-          role: 'primary',
-          zPriority: 7,
-          taper: taperCfg
-        });
-      }
+      scene.addArc(0, 0, orbitRx, orbitRy, startAng, endAng, rot, {
+        role: 'primary',
+        zPriority: 7,
+        taper: taperCfg
+      });
 
       // Open chevron arrowhead near mid-solid segment
       const chevAng = startAng + span * 0.45;
       const cosR = Math.cos(rot), sinR = Math.sin(rot);
       const ex = orbitRx * Math.cos(chevAng), ey = orbitRy * Math.sin(chevAng);
       const tx = -orbitRx * Math.sin(chevAng), ty = orbitRy * Math.cos(chevAng);
-      const pChev = transformPt({ x: ex * cosR - ey * sinR, y: ex * sinR + ey * cosR });
-      const pNext = transformPt({
+      const pChev = { x: ex * cosR - ey * sinR, y: ex * sinR + ey * cosR };
+      const pNext = {
         x: (ex + tx * 0.02) * cosR - (ey + ty * 0.02) * sinR,
         y: (ex + tx * 0.02) * sinR + (ey + ty * 0.02) * cosR
-      });
+      };
       scene.addArrow(pChev.x, pChev.y, Math.atan2(pNext.y - pChev.y, pNext.x - pChev.x), 7, {
         filled: false,
         role: 'node'
@@ -211,19 +157,11 @@ export function generateOrbitSystem(prng, controls = {}) {
       const ry = coreR * (0.75 + t * 0.22);
       const sA = -Math.PI * 0.45 + t * 0.15;
       const eA = sA + Math.PI * 1.25;
-      if (!depthTilt) {
-        scene.addArc(0, 0, rx, ry, sA, eA, coreTilt, {
-          role: 'secondary',
-          strokeWidthOverride: 0.65,
-          zPriority: 3
-        });
-      } else {
-        scene.addPath(sampleEllipse(0, 0, rx, ry, coreTilt, sA, eA, 48).map(transformPt), {
-          role: 'secondary',
-          strokeWidthOverride: 0.65,
-          zPriority: 3
-        });
-      }
+      scene.addArc(0, 0, rx, ry, sA, eA, coreTilt, {
+        role: 'secondary',
+        strokeWidthOverride: 0.65,
+        zPriority: 3
+      });
     }
 
     // 2–3 opposing sweeping S-curved / elliptical arcs with open chevrons
@@ -238,10 +176,10 @@ export function generateOrbitSystem(prng, controls = {}) {
         const u = (k / steps) * 2 - 1; // -1..1
         const lx = u * sweepR * 1.15;
         const ly = Math.sin(u * Math.PI * 0.85) * 95 * (s % 2 === 0 ? 1 : -1) + (s - 0.5) * 28;
-        pts.push(transformPt({
+        pts.push({
           x: lx * cosA - ly * sinA,
           y: lx * sinA + ly * cosA
-        }));
+        });
       }
       scene.addPath(pts, {
         role: s === 0 ? 'accent' : 'primary',
@@ -265,7 +203,7 @@ export function generateOrbitSystem(prng, controls = {}) {
       const cand = { x: rDist * Math.cos(rAng), y: rDist * Math.sin(rAng) };
       if (markers.every(m => Vec2.dist(m, cand) >= 65)) {
         markers.push(cand);
-        const tp = transformPt(cand);
+        const tp = cand;
         scene.addDot(tp.x, tp.y, 4.0, { filled: false, role: 'node' });
       }
     }
@@ -277,7 +215,7 @@ export function generateOrbitSystem(prng, controls = {}) {
   }
 
   if (annotations) {
-    scene.addPath([transformPt({ x: -260, y: 0 }), transformPt({ x: 260, y: 0 })], {
+    scene.addPath([{ x: -260, y: 0 }, { x: 260, y: 0 }], {
       role: 'annotation',
       isPolygonal: true,
       zPriority: 1

@@ -2,7 +2,7 @@
  * Generator registry and dispatcher (Phase 1 Analytic Pipeline)
  */
 
-import { applyCanonicalFraming, normalizeFramingMode } from '../math.js';
+import { applyCanonicalFraming } from '../math.js';
 import { generateRosette, normalizeRosetteSubMode } from './rosette.js';
 import { generateTangentChain, normalizeTangentSubMode } from './tangent-chain.js';
 import { generateLobes, normalizeLobesSubMode } from './lobes.js';
@@ -120,11 +120,42 @@ export function generateScene(familyId, prng, controls = {}) {
   const resolvedSubMode = normalizeSubMode(family.id, controls.subMode);
   const scene = family.generate(prng, { ...controls, subMode: resolvedSubMode });
 
-  const framingPrng = prng.fork(777);
-  const preset = controls.framingPreset
-    ? normalizeFramingMode(controls.framingPreset)
-    : framingPrng.weightedChoice(['CENTERED EMBLEM', 'OFF-AXIS FOCAL'], [0.60, 0.40]);
-
-  applyCanonicalFraming(scene, preset, framingPrng);
+  applyCanonicalFraming(scene);
   return scene;
+}
+
+/**
+ * Composition controls that actually change each family/sub-style's output.
+ * Controls missing here have no effect on that sub-style, so the plugin hides them.
+ * Measured by rendering each sub-style at the control's extremes over several seeds;
+ * test-generators.js re-checks this table so it can't drift from the generators.
+ * Finish controls (stroke weight, roughness, line breaks, weight variation, overshoot)
+ * apply to every family and are not listed.
+ */
+export const LIVE_CONTROLS = {
+  'rosettes/tangent_rings': ['complexity', 'symmetry', 'focus', 'annotations'],
+  'rosettes/seed_of_life': ['complexity', 'symmetry', 'annotations'],
+  'tangent_chains/circle_packing': ['complexity', 'symmetry', 'annotations'],
+  'tangent_chains/golden_construction': ['complexity', 'annotations'],
+  'lobes/bowtie_stack': ['complexity', 'symmetry', 'annotations'],
+  'lobes/foreshortened_stack': ['complexity', 'symmetry', 'annotations'],
+  'lobes/rose': ['complexity', 'symmetry', 'focus', 'annotations'],
+  'field_lines/multipole_rk4': ['complexity', 'symmetry', 'focus', 'annotations'],
+  'field_lines/parallel_ribbon': ['complexity'],
+  'particle_bursts': ['complexity', 'symmetry', 'focus', 'annotations'],
+  'wireframes/sphere': ['complexity', 'symmetry', 'focus', 'annotations'],
+  'wireframes/torus': ['complexity', 'focus', 'annotations'],
+  'wireframes/hyperboloid': ['complexity', 'focus', 'annotations'],
+  'orbit_systems/keplerian': ['complexity', 'symmetry', 'focus', 'annotations'],
+  'orbit_systems/emblem': ['focus', 'annotations'],
+  'orbit_systems/trajectory': ['complexity', 'annotations'],
+  'spirals/logarithmic': ['symmetry', 'annotations'],
+  'spirals/phyllotaxis': ['complexity', 'annotations']
+};
+
+export const COMPOSITION_CONTROLS = ['complexity', 'symmetry', 'focus', 'annotations'];
+
+export function getLiveControls(familyId, subMode) {
+  const sub = normalizeSubMode(familyId, subMode);
+  return LIVE_CONTROLS[sub ? `${familyId}/${sub}` : familyId] || COMPOSITION_CONTROLS;
 }

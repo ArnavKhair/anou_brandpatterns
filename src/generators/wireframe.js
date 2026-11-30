@@ -27,7 +27,6 @@ export function generateWireframe(prng, controls = {}) {
     complexity = 0.5,
     symmetry = 0.5,
     focus = 0.5,
-    depthTilt = false,
     annotations = false,
     subMode
   } = controls;
@@ -37,9 +36,9 @@ export function generateWireframe(prng, controls = {}) {
   const baseRadius = 220;
   const perspDist = 1600 - focus * 350;
 
-  const pitch = depthTilt ? prng.range(0.38, 1.15) : prng.range(0.18, 0.42);
-  const yaw = depthTilt ? prng.range(0.32, 1.12) : prng.range(0.15, 0.38);
-  const roll = depthTilt ? prng.range(-0.32, 0.32) : prng.range(-0.12, 0.12);
+  const pitch = prng.range(0.18, 0.42);
+  const yaw = prng.range(0.15, 0.38);
+  const roll = prng.range(-0.12, 0.12);
   const rotMatrix = Matrix3D.createRotation(pitch, yaw, roll);
 
   const projectPt = (pt3D) => {

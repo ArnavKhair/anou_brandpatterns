@@ -26,12 +26,15 @@ Open `contact-sheet.html` directly in your browser to inspect 6 seeds generated 
 2. Go to **Plugins** → **Development** → **Import plugin from manifest...**
 3. Select `figma-plugin/manifest.json` inside this repository.
 
-**Use:**
-- **Next →** (or `Space`) generates a pattern from your taste profile. `←` / `→` step through history.
-- 🔒 locks on **Family**, **Sub-style** and **Framing** keep them fixed on Next. Picking a family by hand locks it.
-- **Insert** puts the pattern on the canvas as vectors (black strokes, named groups). If a frame is selected, the pattern is scaled to fit it, and the strokes scale with it.
-- Select a pattern you inserted earlier and the plugin loads its settings. Change anything and click **Replace selected**. Position, size and rotation stay the same.
-- **★ Pin** (or `S`) saves a pattern to your personal pins (Figma clientStorage) and teaches Next your taste. To clear them: **⋯ → Reset taste profile**.
+**Use** (three tabs: Generator, Saved, Pre-Selected):
+- **Next** (or `Space` / `→`) generates a new, centered pattern from your taste profile. **Previous** (`←`) steps back; the last two patterns peek out behind the preview.
+- The title is the pattern family; the tags show its sub-style and any finish settings in use.
+- Only controls that change the current pattern are shown. Composition sliders (Complexity, Symmetry, Focus, Annotations) appear only for the families they affect; Stroke weight and the Finish sliders always apply. Every control updates the preview live.
+- The three color swatches (light, amber, dark) set the preview colors **and** the stroke color of the inserted vectors.
+- **Insert** puts the pattern on the canvas as vectors (named groups). If a frame is selected, the pattern is scaled to fit it, and the strokes scale with it.
+- Select a pattern you inserted earlier and the plugin loads its settings (and color). Change anything and click **Replace selected**. Position, size and rotation stay the same.
+- **Save** (or `S`) keeps the pattern in the Saved tab (Figma clientStorage) and teaches Next your taste. Click it again to unsave. **Reset taste profile** lives in the Saved tab.
+- **Pre-Selected**: hand-picked reference SVGs. Drop `.svg` files into `figma-plugin/src/pre-selected/` and run `npm run build:plugin`. Click one to preview it, then Insert. They are recolored to the current swatch, so keep them as line art without a background.
 
 **Develop:** the plugin source is in `figma-plugin/src/` and reuses the engine in `src/`.
 ```bash
@@ -58,7 +61,6 @@ npm run watch:plugin   # rebuild on change
   - `Complexity`: 0 to 1 (element count, curve mixing, scale).
   - `Symmetry`: 0 to 1 (asymmetry to rotational/mirror symmetry).
   - `Focus`: 0 to 1 (scattered to central focal concentration).
-  - `Depth / 3D Tilt`: 20°–70° 3D projection or 2D affine squash/shear.
   - `Annotation Artifacts`: Arrowheads, guide circles, ticks, and dotted far-sides.
 - **Finish Controls (Instant Restyling < 50ms)**:
   - `Rough to Clean`: Displaces paths with smooth gradient noise up to 3.5px + fine jitter (> 0.6) + faint pencil redraw pass (> 0.5).
@@ -91,6 +93,7 @@ npm run watch:plugin   # rebuild on change
 ## ⌨️ Keyboard Shortcuts
 - `Space` or `→`: Next pattern
 - `←`: Back to previous pattern
+- Every pattern is centered; there is no off-axis framing or 3D tilt.
 - `S`: Save design to favorites & update taste profile
 - `C`: Copy SVG markup to clipboard
 # anou_brandpatterns

@@ -4,7 +4,7 @@
 
 import { createPRNG } from './src/math.js';
 import { Scene } from './src/scene.js';
-import { GENERATOR_FAMILIES, generateScene } from './src/generators/index.js';
+import { GENERATOR_FAMILIES, generateScene, LIVE_CONTROLS, COMPOSITION_CONTROLS } from './src/generators/index.js';
 import { runFinishPipeline } from './src/finish-pipeline.js';
 import { writeSVG } from './src/svg-writer.js';
 import { TasteProfileManager } from './src/taste-profile.js';
@@ -33,7 +33,6 @@ const cleanControls = {
   complexity: 0.5,
   symmetry: 0.7,
   focus: 0.6,
-  depthTilt: false,
   annotations: false,
   roughness: 0,
   lineBreaks: 0,
@@ -97,5 +96,47 @@ const manager = new TasteProfileManager();
 const next = manager.generateNext({}, {}, createPRNG(42));
 assert(next.controls.roughness === 0 && next.controls.lineBreaks === 0 && next.controls.overshoot === 0,
   'TasteProfileManager defaults roughness, lineBreaks, overshoot to 0.0');
+
+// Test 4: Every pattern is centered in the 1000x1000 canvas
+let allCentered = true;
+for (const fam of families) {
+  const subs = GENERATOR_FAMILIES[fam].subModes.map(s => s.id);
+  for (const subMode of (subs.length ? subs : [null])) {
+    for (const seed of [7, 4242, 98765]) {
+      const cb = generateScene(fam, createPRNG(seed), { ...cleanControls, subMode }).coreBounds;
+      const cx = (cb.minX + cb.maxX) / 2;
+      const cy = (cb.minY + cb.maxY) / 2;
+      if (Math.abs(cx - 500) > 0.5 || Math.abs(cy - 500) > 0.5) {
+        allCentered = false;
+        console.error(`Not centered: ${fam}/${subMode} seed ${seed} -> (${cx.toFixed(1)}, ${cy.toFixed(1)})`);
+      }
+    }
+  }
+}
+assert(allCentered, 'Every family/sub-style is centered at (500, 500)');
+
+// Test 5: LIVE_CONTROLS matches what actually changes the output
+const renderSVG = (fam, seed, c) => writeSVG(runFinishPipeline(generateScene(fam, createPRNG(seed), c), c));
+const extremes = { complexity: [0, 1], symmetry: [0, 1], focus: [0, 1], annotations: [false, true] };
+let liveTableOk = true;
+for (const fam of families) {
+  const subs = GENERATOR_FAMILIES[fam].subModes.map(s => s.id);
+  for (const subMode of (subs.length ? subs : [null])) {
+    const key = subMode ? `${fam}/${subMode}` : fam;
+    const listed = LIVE_CONTROLS[key];
+    if (!listed) { liveTableOk = false; console.error(`LIVE_CONTROLS missing ${key}`); continue; }
+    for (const ctrl of COMPOSITION_CONTROLS) {
+      const [lo, hi] = extremes[ctrl];
+      const changes = [11, 222, 3333, 44444].some(seed =>
+        renderSVG(fam, seed, { ...cleanControls, subMode, [ctrl]: lo }) !==
+        renderSVG(fam, seed, { ...cleanControls, subMode, [ctrl]: hi }));
+      if (changes !== listed.includes(ctrl)) {
+        liveTableOk = false;
+        console.error(`LIVE_CONTROLS ${key}: ${ctrl} ${changes ? 'changes output but is not listed' : 'is listed but changes nothing'}`);
+      }
+    }
+  }
+}
+assert(liveTableOk, 'LIVE_CONTROLS lists exactly the composition controls that change each sub-style');
 
 console.log(`\n${passedTests}/${totalTests} tests passed.`);

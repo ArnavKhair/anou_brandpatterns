@@ -57,7 +57,6 @@ export class Scene {
 
     this.coreBounds = null;
     this.bleedBounds = null;
-    this.framingPreset = 'CENTERED EMBLEM';
     this.framingTransform = null;
   }
 
@@ -226,7 +225,6 @@ export class Scene {
     copy.seedCounter = this.seedCounter;
     copy.coreBounds = this.coreBounds ? { ...this.coreBounds } : null;
     copy.bleedBounds = this.bleedBounds ? { ...this.bleedBounds } : null;
-    copy.framingPreset = this.framingPreset;
     copy.framingTransform = this.framingTransform ? { ...this.framingTransform } : null;
     copy.paths = this.paths.map(p => ({
       ...p,

@@ -7,7 +7,7 @@
  */
 
 import { Scene } from '../scene.js';
-import { sampleArc, applyPlaneTilt } from '../math.js';
+import { sampleArc } from '../math.js';
 
 export function normalizeSpiralSubMode(subMode) {
   if (subMode === 'phyllotaxis') return 'phyllotaxis';
@@ -19,17 +19,12 @@ export function generateSpiral(prng, controls = {}) {
   const {
     complexity = 0.5,
     symmetry = 0.65,
-    depthTilt = false,
     annotations = false,
     subMode
   } = controls;
 
   const mode = normalizeSpiralSubMode(subMode);
   const maxR = 230;
-  const tiltAngle = prng.range(0, Math.PI);
-  const squash = prng.range(0.62, 0.85);
-  const shear = prng.range(-0.10, 0.10);
-  const transformPt = (pt) => depthTilt ? applyPlaneTilt(pt, tiltAngle, squash, shear, { x: 0, y: 0 }) : pt;
 
   if (mode === 'logarithmic') {
     const arms = Math.round(3 + symmetry * 5); // 3 to 8 spiral arms
@@ -42,7 +37,7 @@ export function generateSpiral(prng, controls = {}) {
       for (let r = 0; r < arms; r++) {
         const ang = baseRot + (r / arms) * Math.PI * 2;
         scene.addPath(
-          [transformPt({ x: 0, y: 0 }), transformPt({ x: maxR * Math.cos(ang), y: maxR * Math.sin(ang) })],
+          [{ x: 0, y: 0 }, { x: maxR * Math.cos(ang), y: maxR * Math.sin(ang) }],
           { role: 'annotation', isPolygonal: true, zPriority: 1 }
         );
       }
@@ -56,10 +51,10 @@ export function generateSpiral(prng, controls = {}) {
       for (let s = 0; s <= steps; s++) {
         const theta = (s / steps) * maxTheta;
         const r = a * Math.exp(b * theta);
-        pts.push(transformPt({
+        pts.push({
           x: r * Math.cos(theta + armOffset),
           y: r * Math.sin(theta + armOffset)
-        }));
+        });
       }
 
       const isAccent = (arm === 0);
@@ -81,7 +76,7 @@ export function generateSpiral(prng, controls = {}) {
     for (let n = 1; n <= count; n++) {
       const r = cScale * Math.sqrt(n);
       const theta = n * goldenAngle;
-      const p = transformPt({ x: r * Math.cos(theta), y: r * Math.sin(theta) });
+      const p = { x: r * Math.cos(theta), y: r * Math.sin(theta) };
       pts.push(p);
       if (n % 4 === 0) {
         scene.addDot(p.x, p.y, 1.6 + (n / count) * 1.6, { filled: n % 8 === 0, role: 'node' });
@@ -104,15 +99,7 @@ export function generateSpiral(prng, controls = {}) {
     }
 
     if (annotations) {
-      if (!depthTilt) {
-        scene.addCircle(0, 0, maxR * 1.04, { role: 'annotation', zPriority: 1 });
-      } else {
-        scene.addPath(sampleArc(0, 0, maxR * 1.04, 0, Math.PI * 2, 72).map(transformPt), {
-          role: 'annotation',
-          isClosed: true,
-          zPriority: 1
-        });
-      }
+      scene.addCircle(0, 0, maxR * 1.04, { role: 'annotation', zPriority: 1 });
     }
   }
 
