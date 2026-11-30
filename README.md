@@ -20,11 +20,25 @@ Then open [http://localhost:3000](http://localhost:3000) in your browser.
 ### 2. Phase 1 Review Material (Contact Sheet)
 Open `contact-sheet.html` directly in your browser to inspect 6 seeds generated across all 7 motif families (42 designs total).
 
-### 3. Figma Plugin (Phase 4)
+### 3. Figma Plugin
+**Install (no build needed, `figma-plugin/dist/` is committed):**
 1. Open Figma Desktop.
 2. Go to **Plugins** → **Development** → **Import plugin from manifest...**
 3. Select `figma-plugin/manifest.json` inside this repository.
-4. Run the plugin. Select any Frame and click **⚡ Insert to Canvas** to insert vector layers with all 6 named groups (`structure`, `accent`, `nodes`, `arrows`, `hidden`, `guides`) intact.
+
+**Use:**
+- **Next →** (or `Space`) generates a pattern from your taste profile. `←` / `→` step through history.
+- 🔒 locks on **Family**, **Sub-style** and **Framing** keep them fixed on Next. Picking a family by hand locks it.
+- **Insert** puts the pattern on the canvas as vectors (black strokes, named groups). If a frame is selected, the pattern is scaled to fit it, and the strokes scale with it.
+- Select a pattern you inserted earlier and the plugin loads its settings. Change anything and click **Replace selected**. Position, size and rotation stay the same.
+- **★ Pin** (or `S`) saves a pattern to your personal pins (Figma clientStorage) and teaches Next your taste. To clear them: **⋯ → Reset taste profile**.
+
+**Develop:** the plugin source is in `figma-plugin/src/` and reuses the engine in `src/`.
+```bash
+npm install
+npm run build:plugin   # → figma-plugin/dist/{code.js, ui.html}
+npm run watch:plugin   # rebuild on change
+```
 
 ---
 

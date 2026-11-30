@@ -5,6 +5,11 @@
   "private": true,
   "scripts": {
     "test": "node test-generators.js",
-    "qa:samples": "node qa-samples.js"
+    "qa:samples": "node qa-samples.js",
+    "build:plugin": "node build-plugin.mjs",
+    "watch:plugin": "node build-plugin.mjs --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

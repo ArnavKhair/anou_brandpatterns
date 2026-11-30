@@ -59,8 +59,20 @@ const ZERO_DEFAULT_TEXTURE_KEYS = new Set(['roughness', 'lineBreaks', 'overshoot
 const CHECKBOX_KEYS = ['depthTilt', 'annotations'];
 
 export class TasteProfileManager {
-  constructor(storageKey = 'atom_pattern_taste_profile') {
+  /**
+   * @param {string} storageKey localStorage key (web app default)
+   * @param {{load: () => object|null, save: (data: object) => void}|null} storage
+   *   Optional persistence adapter (e.g. Figma clientStorage bridge). Defaults to localStorage.
+   */
+  constructor(storageKey = 'atom_pattern_taste_profile', storage = null) {
     this.storageKey = storageKey;
+    this.storage = storage || {
+      load: () => {
+        const raw = localStorage.getItem(storageKey);
+        return raw ? JSON.parse(raw) : null;
+      },
+      save: (data) => localStorage.setItem(storageKey, JSON.stringify(data))
+    };
     this.nextCount = 0;
     this.recentHistory = [];
     this.savedDesigns = [];
@@ -354,10 +366,10 @@ export class TasteProfileManager {
 
   persistLocal() {
     try {
-      localStorage.setItem(this.storageKey, JSON.stringify({
+      this.storage.save({
         savedDesigns: this.savedDesigns,
         familyNudges: this.familyNudges
-      }));
+      });
     } catch (e) {
       // Ignore in non-browser/sandboxed environments
     }
@@ -365,23 +377,25 @@ export class TasteProfileManager {
 
   loadLocal() {
     try {
-      const raw = localStorage.getItem(this.storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed.savedDesigns)) {
-          this.savedDesigns = parsed.savedDesigns.map(d => ({
-            ...d,
-            subMode: normalizeSubMode(d.family, d.subMode),
-            framingPreset: normalizeFramingMode(d.framingPreset)
-          }));
-        }
-        if (parsed.familyNudges) {
-          this.familyNudges = parsed.familyNudges;
-        }
-        this.computeStatistics();
-      }
+      this.hydrate(this.storage.load());
     } catch (e) {
       // Ignore
     }
+  }
+
+  /** Restore saved designs & nudges from a persisted payload. */
+  hydrate(parsed) {
+    if (!parsed) return;
+    if (Array.isArray(parsed.savedDesigns)) {
+      this.savedDesigns = parsed.savedDesigns.map(d => ({
+        ...d,
+        subMode: normalizeSubMode(d.family, d.subMode),
+        framingPreset: normalizeFramingMode(d.framingPreset)
+      }));
+    }
+    if (parsed.familyNudges) {
+      this.familyNudges = parsed.familyNudges;
+    }
+    this.computeStatistics();
   }
 }
