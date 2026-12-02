@@ -42,6 +42,7 @@
               <div class="slider" data-key="complexity" data-min="0" data-max="1" data-step="0.01" data-label="Complexity" data-rebuild="1"></div>
               <div class="slider" data-key="symmetry" data-min="0" data-max="1" data-step="0.01" data-label="Symmetry" data-rebuild="1"></div>
               <div class="slider" data-key="focus" data-min="0" data-max="1" data-step="0.01" data-label="Focus" data-rebuild="1"></div>
+              <div class="slider" data-key="foci" data-label="Focal points" data-rebuild="1" data-hint="1 to 4 figures, joined by connecting motifs in the pattern's own style"></div>
               <label class="toggle" id="annotations-row"><input type="checkbox" id="annotations-check"><span>Annotations</span></label>
               <p id="unused-note" class="unused-note"></p>
             </div>
@@ -49,7 +50,7 @@
 
           <div class="group">
             <h2>Stroke</h2>
-            <div class="slider" data-key="strokeWeight" data-min="0.6" data-max="6" data-step="0.1" data-label="Weight" data-unit="px"></div>
+            <div class="slider" data-key="strokeWeight" data-label="Weight" data-unit="px"></div>
           </div>
 
           <div class="group">
@@ -58,7 +59,7 @@
               <div class="slider compact" data-key="weightVariation" data-min="0" data-max="1" data-step="0.01" data-label="Weight variation"></div>
               <div class="slider compact" data-key="roughness" data-min="0" data-max="1" data-step="0.01" data-label="Roughness"></div>
               <div class="slider compact" data-key="lineBreaks" data-min="0" data-max="1" data-step="0.01" data-label="Line breaks"></div>
-              <div class="slider compact" data-key="overshoot" data-min="0" data-max="1" data-step="0.01" data-label="Overshoot"></div>
+              <div class="slider compact" data-key="overshoot" data-min="0" data-max="1" data-step="0.01" data-label="Reach" data-hint="Runs strokes past their ends and grows the outer shape past the edge"></div>
             </div>
           </div>
         </div>
@@ -73,6 +74,7 @@
             <span class="preview-chip hidden"></span>
           </div>
         </div>
+        <div class="page-dots" id="page-dots" role="tablist" aria-label="Recent patterns"></div>
         <div class="actions">
           <button id="insert-btn" class="btn btn-primary" title="Put this pattern on the canvas, fitted to the selected frame">Insert</button>
           <button id="insert-new-btn" class="btn btn-ghost hidden" title="Insert a new copy instead of replacing the selection">Insert new</button>
@@ -91,9 +93,9 @@
     <section class="panel split library hidden" id="panel-saved" role="tabpanel" aria-labelledby="tab-saved" data-library="saved">
       <div class="main library-list">
         <div class="list-head">
-          <p class="list-hint">Saved patterns teach Next what you like.</p>
+          <p class="list-hint">Saved patterns teach Next what you like. Each is kept exactly as it looked when saved.</p>
         </div>
-        <div class="grid" data-role="grid"></div>
+        <div class="groups" data-role="grid"></div>
         <p class="empty" data-role="empty">Nothing saved yet. Press Save on a pattern you like, and Next will lean toward it.</p>
         <div class="list-foot">
           <button id="reset-profile-btn" class="btn btn-ghost">Reset taste profile</button>
@@ -109,6 +111,8 @@
         </div>
         <div class="actions">
           <button class="btn btn-primary" data-role="insert" disabled title="Put this pattern on the canvas, fitted to the selected frame">Insert</button>
+          <button class="btn btn-secondary btn-icon" data-role="copy" disabled title="Copy SVG, then paste it anywhere in Figma (⌘V)" aria-label="Copy SVG"><span class="icon" data-icon="document-duplicate"></span></button>
+          <button class="btn btn-secondary btn-icon" data-role="download" disabled title="Download this pattern as an SVG file" aria-label="Download SVG"><span class="icon" data-icon="arrow-down-tray"></span></button>
           <span class="spacer"></span>
           <div class="swatches swatches-sm" role="radiogroup" aria-label="Pattern colors">
             <button class="swatch" role="radio" data-theme="light" aria-label="Light" data-icon="swatch-light"></button>

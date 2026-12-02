@@ -415,8 +415,12 @@ function generateBezier(points, first, last, uPrime, tHat1, tHat2) {
 
   const segLength = Vec2.dist(p0, p3);
   const epsilon = 1e-6 * segLength;
+  // A handle longer than the stretch of points it fits is a degenerate solve (a tiny cusp or
+  // near-duplicate points), which would fling the curve across the figure
+  let span = 0;
+  for (let i = first + 1; i <= last; i++) span += Vec2.dist(points[i], points[i - 1]);
 
-  if (alphaL < epsilon || alphaR < epsilon) {
+  if (alphaL < epsilon || alphaR < epsilon || alphaL > span || alphaR > span) {
     const dist = segLength / 3;
     return {
       p0,

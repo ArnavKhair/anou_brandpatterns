@@ -1,15 +1,18 @@
 /**
  * Taste Profile & Learning Loop Engine (Phase 1 Analytic Defaults)
  *
- * - roughness, lineBreaks, and overshoot default to 0.0 across all mood profiles & wildcard
- *   so Next Pattern always produces razor-sharp vector output unless manually adjusted.
- * - Every pattern is centered; there is no framing choice and no depth tilt.
- * - Supports subMode & family locking.
+ * - Each Next picks a mood at random (weighted, never the same mood twice in a row). Most moods
+ *   are clean (no texture); "Sparse Gesture" and "Dense Engraving" add Reach, weight variation
+ *   and a little roughness.
+ * - About 1 in 5 Nexts is a wildcard: any family, any slider value from 0 to 1, random texture.
+ * - Repeats are avoided: no family more than twice in the last 5 patterns, and no design too
+ *   close to one of the last 12 of the same sub-style.
+ * - Supports subMode, family and layout locking.
  */
 
 import { createPRNG } from './math.js';
 import { INITIAL_REFERENCES } from './initial-references.js';
-import { GENERATOR_FAMILIES, getDefaultSubMode, normalizeSubMode } from './generators/index.js';
+import { GENERATOR_FAMILIES, getDefaultSubMode, normalizeSubMode, normalizeLayout, normalizeFoci } from './generators/index.js';
 
 const ALL_FAMILIES = Object.keys(GENERATOR_FAMILIES);
 
@@ -17,28 +20,47 @@ export const MOOD_PROFILES = [
   {
     name: 'Stark Minimal',
     complexity: 0.25, symmetry: 0.90, focus: 0.80,
-    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 2.0, weightVariation: 0.00, overshoot: 0.00,
-    annotations: false
+    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 2.0, weightVariation: 0.00, overshoot: 0.00
   },
   {
     name: 'Swiss Architectural',
     complexity: 0.55, symmetry: 0.88, focus: 0.70,
-    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 1.2, weightVariation: 0.00, overshoot: 0.00,
-    annotations: true
+    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 1.2, weightVariation: 0.00, overshoot: 0.00
   },
   {
     name: 'Luminous Optical',
     complexity: 0.82, symmetry: 0.80, focus: 0.75,
-    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 0.8, weightVariation: 0.00, overshoot: 0.00,
-    annotations: false
+    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 0.8, weightVariation: 0.00, overshoot: 0.00
   },
   {
     name: 'Scientific Plate',
     complexity: 0.65, symmetry: 0.45, focus: 0.55,
-    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 1.4, weightVariation: 0.00, overshoot: 0.00,
-    annotations: true
+    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 1.4, weightVariation: 0.00, overshoot: 0.00
+  },
+  {
+    name: 'Sparse Gesture',
+    complexity: 0.12, symmetry: 0.55, focus: 0.45,
+    roughness: 0.12, lineBreaks: 0.00, strokeWeight: 2.6, weightVariation: 0.35, overshoot: 0.65
+  },
+  {
+    name: 'Dense Engraving',
+    complexity: 0.95, symmetry: 0.75, focus: 0.65,
+    roughness: 0.00, lineBreaks: 0.00, strokeWeight: 0.7, weightVariation: 0.00, overshoot: 0.18
   }
 ];
+
+/** How often each mood comes up (clean moods are the norm). */
+const MOOD_WEIGHTS = [1, 1, 1, 1, 0.7, 0.7];
+const WILDCARD_CHANCE = 0.2;
+/**
+ * Next only picks layouts that keep one figure. Stacked and Mirrored add a second figure, so
+ * they'd give two focal points while Focal points says 1: more figures come only from that control.
+ * Ruled is left out too: it adds straight rules through the figure the user never asked for.
+ */
+const LAYOUT_IDS = ['single'];
+const LAYOUT_WEIGHTS = { normal: [1], wildcard: [1] };
+const HISTORY_WINDOW = 12;
+const FAMILY_COOLDOWN = { window: 5, max: 2 };
 
 const SLIDER_KEYS = [
   'complexity',
@@ -57,7 +79,7 @@ const CHECKBOX_KEYS = ['annotations'];
 /** Drops settings that no longer exist (depth tilt, framing) from older saved designs. */
 function normalizeSavedDesign(d) {
   const { depthTilt, framingPreset, ...rest } = d;
-  return { ...rest, subMode: normalizeSubMode(d.family, d.subMode) };
+  return { ...rest, subMode: normalizeSubMode(d.family, d.subMode), layout: normalizeLayout(d.layout), foci: normalizeFoci(d.foci) };
 }
 
 export class TasteProfileManager {
@@ -150,7 +172,9 @@ export class TasteProfileManager {
       lineBreaks: design.controls.lineBreaks ?? 0,
       strokeWeight: design.controls.strokeWeight ?? 1.4,
       weightVariation: design.controls.weightVariation ?? 0,
-      overshoot: design.controls.overshoot ?? 0
+      overshoot: design.controls.overshoot ?? 0,
+      layout: normalizeLayout(design.controls.layout),
+      foci: normalizeFoci(design.controls.foci)
     };
 
     this.savedDesigns.push(toSave);
@@ -179,14 +203,17 @@ export class TasteProfileManager {
 
   generateNext(locks = {}, currentDesign = {}, prng = createPRNG(Date.now())) {
     this.nextCount++;
-    const isWildcard = (this.nextCount % 5 === 0);
-    const chosenMood = MOOD_PROFILES[(this.nextCount - 1) % MOOD_PROFILES.length];
+    const isWildcard = prng.boolean(WILDCARD_CHANCE);
+    // Weighted random mood, never the same one twice in a row
+    const moodWeights = MOOD_PROFILES.map((m, i) => (m.name === this.lastMood ? 0 : MOOD_WEIGHTS[i]));
+    const chosenMood = prng.weightedChoice(MOOD_PROFILES, moodWeights);
+    if (!isWildcard) this.lastMood = chosenMood.name;
     const currentValues = currentDesign.controls || {};
 
     let chosenFamily = locks.family && currentDesign.family ? currentDesign.family : null;
     let chosenControls;
 
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 12; attempt++) {
       if (!locks.family || !currentDesign.family) {
         if (isWildcard) {
           chosenFamily = prng.choice(ALL_FAMILIES);
@@ -200,8 +227,13 @@ export class TasteProfileManager {
         ? this.sampleWildcardControls(locks, currentValues, prng, chosenFamily)
         : this.sampleProfileControls(locks, currentValues, prng, chosenFamily, chosenMood);
 
+      const lockedFamily = locks.family && currentDesign.family;
+      if (!lockedFamily && this.isFamilyCoolingDown(chosenFamily)) continue;
       if (!this.isTooCloseToRecent(chosenFamily, chosenControls)) break;
     }
+
+    // Focal points are the user's choice: Next keeps the current count and never raises it
+    chosenControls.foci = normalizeFoci(currentValues.foci);
 
     const newSeed = prng.rangeInt(100000, 9999999);
     this.recentHistory.push({
@@ -220,6 +252,17 @@ export class TasteProfileManager {
     };
   }
 
+  /** A family already used twice in the last five patterns sits out. */
+  isFamilyCoolingDown(family) {
+    const recent = this.recentHistory.slice(-FAMILY_COOLDOWN.window);
+    return recent.filter(h => h.family === family).length >= FAMILY_COOLDOWN.max;
+  }
+
+  sampleLayout(locks, currentValues, prng, wildcard) {
+    if (locks.layout && currentValues.layout !== undefined) return normalizeLayout(currentValues.layout);
+    return prng.weightedChoice(LAYOUT_IDS, LAYOUT_WEIGHTS[wildcard ? 'wildcard' : 'normal']);
+  }
+
   sampleProfileControls(locks, currentValues, prng, family, mood = null) {
     const controls = {};
     const famStats = (family && this.familySliderStats && this.familySliderStats[family]) || this.sliderStats;
@@ -228,7 +271,9 @@ export class TasteProfileManager {
       if (locks[key] && currentValues[key] !== undefined) {
         controls[key] = currentValues[key];
       } else if (ZERO_DEFAULT_TEXTURE_KEYS.has(key)) {
-        controls[key] = 0.0;
+        // Texture comes only from the mood: clean moods stay razor-sharp
+        const target = mood ? mood[key] || 0 : 0;
+        controls[key] = target > 0 ? parseFloat(Math.max(0, Math.min(1, prng.gaussian(target, 0.08))).toFixed(2)) : 0.0;
       } else {
         const stats = famStats[key] || this.sliderStats[key];
         const targetMean = mood ? (mood[key] * 0.65 + stats.mean * 0.35) : stats.mean;
@@ -244,13 +289,8 @@ export class TasteProfileManager {
     }
 
     for (const key of CHECKBOX_KEYS) {
-      if (locks[key] && currentValues[key] !== undefined) {
-        controls[key] = currentValues[key];
-      } else if (mood) {
-        controls[key] = prng.boolean(mood[key] ? 0.80 : 0.20);
-      } else {
-        controls[key] = prng.boolean(this.checkboxProbs[key] || 0.5);
-      }
+      // Annotations (axes, crosshairs, labels) are the user's choice: Next keeps the checkbox as it is
+      controls[key] = !!currentValues[key];
     }
 
     // Sub-mode sampling
@@ -262,6 +302,7 @@ export class TasteProfileManager {
     } else {
       controls.subMode = getDefaultSubMode(family);
     }
+    controls.layout = this.sampleLayout(locks, currentValues, prng, false);
 
     return controls;
   }
@@ -271,23 +312,22 @@ export class TasteProfileManager {
     for (const key of SLIDER_KEYS) {
       if (locks[key] && currentValues[key] !== undefined) {
         controls[key] = currentValues[key];
-      } else if (ZERO_DEFAULT_TEXTURE_KEYS.has(key)) {
-        controls[key] = 0.0;
       } else if (key === 'strokeWeight') {
-        controls[key] = parseFloat(prng.range(0.8, 3.0).toFixed(2));
-      } else if (key === 'weightVariation') {
-        controls[key] = 0.0;
+        controls[key] = parseFloat(prng.range(0.7, 3.2).toFixed(2));
+      } else if (ZERO_DEFAULT_TEXTURE_KEYS.has(key)) {
+        // Wildcards may pick up texture: Reach often, the rest now and then
+        const chance = { overshoot: 0.5, weightVariation: 0.35, roughness: 0.25, lineBreaks: 0.2 }[key];
+        const max = { overshoot: 1, weightVariation: 0.6, roughness: 0.45, lineBreaks: 0.5 }[key];
+        controls[key] = prng.boolean(chance) ? parseFloat(prng.range(0.15, max).toFixed(2)) : 0.0;
       } else {
-        controls[key] = parseFloat(prng.range(0.15, 0.90).toFixed(2));
+        // The full range, extremes included
+        controls[key] = parseFloat(prng.range(0, 1).toFixed(2));
       }
     }
 
     for (const key of CHECKBOX_KEYS) {
-      if (locks[key] && currentValues[key] !== undefined) {
-        controls[key] = currentValues[key];
-      } else {
-        controls[key] = prng.boolean(0.35);
-      }
+      // Annotations (axes, crosshairs, labels) are the user's choice: Next keeps the checkbox as it is
+      controls[key] = !!currentValues[key];
     }
 
     const famObj = GENERATOR_FAMILIES[family];
@@ -298,14 +338,16 @@ export class TasteProfileManager {
     } else {
       controls.subMode = getDefaultSubMode(family);
     }
+    controls.layout = this.sampleLayout(locks, currentValues, prng, true);
 
     return controls;
   }
 
   isTooCloseToRecent(family, candidateControls) {
-    const recentSameFamily = this.recentHistory.filter(h => h.family === family).slice(-5);
+    const recentSameFamily = this.recentHistory.slice(-HISTORY_WINDOW).filter(h => h.family === family);
     for (const past of recentSameFamily) {
       if (past.controls.subMode !== candidateControls.subMode) continue;
+      if ((past.controls.layout || 'single') !== (candidateControls.layout || 'single')) continue;
       let allWithin01 = true;
       for (const key of ['complexity', 'symmetry', 'focus', 'strokeWeight']) {
         if (Math.abs(candidateControls[key] - past.controls[key]) > 0.10) {

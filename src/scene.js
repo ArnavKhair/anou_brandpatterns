@@ -13,6 +13,19 @@
  * - full: standard solid stroke
  * - front: solid front-facing 3D curve
  * - back: far-side 3D curve (serializes with stroke-dasharray="2 5")
+ *
+ * Reach (the "overshoot" finish control) extends strokes past their ends:
+ * - allowOvershoot: open paths and arcs default to true (guide and annotation paths default to
+ *   false); closed shapes opt in, and then
+ *   open with crossing tangent tails (straight-edged shapes extend every edge, like drafting).
+ * - reachEnds: 'both' | 'start' | 'end' | 'none'. Which ends are real ends (a 3D curve
+ *   split at the horizon has cut ends that must not extend).
+ * - outer: the figure's outermost shape (boundary ring, silhouette, frame). Reach also grows it
+ *   past the canvas edge, where it is cropped.
+ * - dotted: renders the stroke as a row of round dots (dotSpacing px apart).
+ *
+ * add* methods return the element's index, so arrows can be anchored to a path end
+ * ({ anchor: { path: index, end: 'end' } }) and follow it when Reach extends it.
  */
 
 export function normalizeRole(role, isAccent = false) {
@@ -77,6 +90,10 @@ export class Scene {
       taper: options.taper ?? null,
       zPriority: options.zPriority ?? defaultZ,
       allowOvershoot: options.allowOvershoot ?? false,
+      reachEnds: options.reachEnds ?? 'both',
+      outer: options.outer ?? false,
+      dotted: options.dotted ?? false,
+      dotSpacing: options.dotSpacing ?? 6,
       allowBreak: options.allowBreak ?? true,
       allowKnockout: options.allowKnockout ?? (role !== 'accent' && visibility !== 'back'),
       respectHalos: options.respectHalos ?? false,
@@ -88,7 +105,7 @@ export class Scene {
   }
 
   addCircle(cx, cy, r, options = {}) {
-    if (!(r > 0)) return;
+    if (!(r > 0)) return -1;
     this.paths.push({
       kind: 'circle',
       cx,
@@ -97,10 +114,11 @@ export class Scene {
       isClosed: true,
       ...this._defaultMeta(options)
     });
+    return this.paths.length - 1;
   }
 
   addEllipse(cx, cy, rx, ry, rotation = 0, options = {}) {
-    if (!(rx > 0) || !(ry > 0)) return;
+    if (!(rx > 0) || !(ry > 0)) return -1;
     this.paths.push({
       kind: 'ellipse',
       cx,
@@ -111,10 +129,11 @@ export class Scene {
       isClosed: true,
       ...this._defaultMeta(options)
     });
+    return this.paths.length - 1;
   }
 
   addArc(cx, cy, rx, ry, startAngle, endAngle, rotation = 0, options = {}) {
-    if (!(rx > 0) || !(ry > 0)) return;
+    if (!(rx > 0) || !(ry > 0)) return -1;
     this.paths.push({
       kind: 'arc',
       cx,
@@ -125,16 +144,18 @@ export class Scene {
       endAngle,
       rotation,
       isClosed: false,
-      ...this._defaultMeta(options)
+      ...this._defaultMeta({ allowOvershoot: true, ...options })
     });
+    return this.paths.length - 1;
   }
 
   addPath(points, options = {}) {
-    if (!points || points.length < 2) return;
+    if (!points || points.length < 2) return -1;
     const isClosed = options.isClosed ?? false;
     const isPolygonal = options.isPolygonal ?? false;
     const meta = this._defaultMeta(options);
-    const defaultOvershoot = !isClosed && (isPolygonal || meta.role === 'guide');
+    // Guides and annotations (axes, rules) never grow with Reach unless a generator opts in
+    const defaultOvershoot = !isClosed && meta.role !== 'guide' && meta.role !== 'annotation';
     this.paths.push({
       kind: 'polyline',
       points,
@@ -143,6 +164,7 @@ export class Scene {
       ...meta,
       allowOvershoot: options.allowOvershoot ?? defaultOvershoot
     });
+    return this.paths.length - 1;
   }
 
   addExclusionHalo(x, y, r = 8) {
@@ -167,7 +189,8 @@ export class Scene {
       angle,
       size,
       filled: options.filled ?? false,
-      role: normalizeRole(options.role || 'node')
+      role: normalizeRole(options.role || 'node'),
+      anchor: options.anchor ?? null
     });
   }
 

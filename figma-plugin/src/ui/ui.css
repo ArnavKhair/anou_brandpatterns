@@ -176,42 +176,42 @@ button:disabled { cursor: default; }
 .group { display: flex; flex-direction: column; gap: 4px; }
 .group h2 { font-size: 12px; font-weight: 600; color: var(--text-primary); }
 
-/* Reserved for 3 sliders + the Annotations toggle, so hiding a control never moves Stroke/Finish. */
-.composition-rows { height: calc(var(--row) * 4 + 6px); display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+/* Reserved for 4 block rows + the Annotations toggle, so hiding a control never moves Stroke/Finish. */
+.composition-rows { height: calc(var(--row) * 5 + 8px); display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
 .unused-note { min-height: var(--row); display: flex; align-items: center; font-size: 11px; color: var(--text-secondary); }
 .unused-note:empty { display: none; }
 
 .slider-row { display: grid; grid-template-columns: 78px 1fr 38px; align-items: center; gap: 10px; height: var(--row); }
-.slider-row label { font-size: 11px; color: var(--text-secondary); }
+.slider-row .lbl { font-size: 11px; color: var(--text-secondary); }
 .slider-row .val { font-size: 11px; text-align: right; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 
 .finish-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; row-gap: 2px; }
 .slider.compact .slider-row { grid-template-columns: 1fr 34px; grid-template-rows: 14px 18px; height: auto; row-gap: 0; column-gap: 6px; }
-.slider.compact .slider-row label { grid-column: 1; grid-row: 1; }
+.slider.compact .slider-row .lbl { grid-column: 1; grid-row: 1; }
 .slider.compact .slider-row .val { grid-column: 2; grid-row: 1; }
-.slider.compact .slider-row input { grid-column: 1 / -1; grid-row: 2; }
+.slider.compact .slider-row .steps { grid-column: 1 / -1; grid-row: 2; height: 10px; }
+.steps-host { min-width: 0; }
 
-input[type="range"] {
-  -webkit-appearance: none; appearance: none;
-  width: 100%; height: 18px; background: transparent; cursor: pointer;
-  --fill: 0%;
+/* Block controls: click a block (or drag across, or use arrow keys) to choose a step.
+   Blocks up to the chosen one are filled. */
+.steps {
+  display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 3px;
+  height: 12px; cursor: pointer; touch-action: none; border-radius: 3px;
 }
-input[type="range"]::-webkit-slider-runnable-track {
-  height: 3px; border-radius: 3px;
-  background: linear-gradient(to right, var(--anou-orange-70) var(--fill), var(--anou-gray-30) var(--fill));
+.steps:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.step {
+  position: relative; border-radius: 2px; background: var(--anou-gray-30);
+  transition: background-color 120ms var(--ease-out);
 }
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none;
-  width: 12px; height: 12px; margin-top: -4.5px;
-  border-radius: 50%;
-  background: var(--anou-white);
-  border: 1px solid var(--anou-gray-50);
-  box-shadow: 0 1px 3px rgba(63, 55, 51, 0.25);
-  transition: transform 120ms var(--ease-out);
+.step:hover { background: var(--anou-orange-10); }
+.step.on { background: var(--anou-orange-70); }
+.step.on:hover { background: var(--anou-orange-90); }
+/* The pattern switches structure between this block and the previous one */
+.step.switch { margin-left: 3px; }
+.step.switch::before {
+  content: ''; position: absolute; left: -4.5px; top: -3px; bottom: -3px; width: 1.5px;
+  border-radius: 1px; background: var(--anou-gray-70);
 }
-input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
-input[type="range"]:focus-visible { outline: none; }
-input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 .toggle { display: flex; align-items: center; gap: 8px; height: var(--row); flex: none; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
 .toggle input {
@@ -260,6 +260,22 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var
 }
 .preview.has-art .preview-empty { display: none; }
 
+/* Recent patterns: iOS-style page dots under the preview */
+.page-dots {
+  width: 350px; height: 12px; flex: none;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+.page-dot {
+  width: 6px; height: 6px; border-radius: 50%; padding: 0;
+  background: var(--anou-gray-100); opacity: 0.25;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+}
+/* Larger hit area than the dot itself */
+.page-dot { position: relative; }
+.page-dot::after { content: ''; position: absolute; inset: -5px; }
+.page-dot:hover { opacity: 0.55; }
+.page-dot.active { opacity: 1; transform: scale(1.15); }
+
 .actions { width: 350px; height: 39px; display: flex; align-items: center; gap: 10px; flex: none; }
 .actions .spacer { flex: 1; }
 
@@ -271,6 +287,19 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var
 .list-foot .btn-ghost { margin-left: -10px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .grid:empty { display: none; }
+.btn-icon { width: 30px; padding: 0; }
+.btn-icon .icon path, .btn-icon .icon rect { stroke: currentColor; }
+
+/* Saved: one section per save date, newest first */
+.groups { display: flex; flex-direction: column; gap: 14px; }
+.groups:empty { display: none; }
+.group-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; font-size: 11px; color: var(--text-secondary); }
+.group-head strong { font-weight: 600; color: var(--text-primary); font-size: 12px; }
+.card-tag {
+  position: absolute; left: 5px; bottom: 5px; height: 16px; padding: 0 5px;
+  display: inline-flex; align-items: center; border-radius: 999px;
+  background: var(--anou-white); color: var(--text-secondary); font-size: 10px;
+}
 .card {
   position: relative;
   aspect-ratio: 1 / 1;
@@ -285,8 +314,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var
 .card:hover { box-shadow: 0 4px 12px rgba(63, 55, 51, 0.14); }
 .card.selected { outline: 2px solid var(--focus); outline-offset: 2px; }
 .card svg { display: block; width: 100%; height: 100%; }
+.card-tools { position: absolute; right: 5px; top: 5px; display: flex; gap: 3px; }
 .card-del {
-  position: absolute; right: 5px; top: 5px;
   width: 22px; height: 22px; border-radius: 6px;
   display: grid; place-items: center;
   background: var(--anou-white);

@@ -479,7 +479,8 @@ body {
   align-items: center;
 }
 
-.control-label-wrap label {
+.control-label-wrap label,
+.control-label-wrap .control-label {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-primary);
@@ -520,31 +521,54 @@ body {
   border-color: rgba(245, 158, 11, 0.4);
 }
 
-/* Range Sliders */
-input[type="range"] {
-  -webkit-appearance: none;
-  width: 100%;
-  height: 4px;
-  background: var(--bg-input);
-  border-radius: 2px;
-  outline: none;
-  cursor: pointer;
-}
-
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
+/* Block controls (src/step-blocks.js): click a block, drag across, or use arrow keys.
+   Blocks up to the chosen one fill in. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(var(--n), 1fr);
+  gap: 3px;
   height: 14px;
-  background: #3B82F6;
-  border-radius: 50%;
-  border: 2px solid var(--bg-panel);
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.4);
-  transition: transform 0.1s ease;
+  touch-action: none;
+  border-radius: 3px;
 }
 
-input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
+.steps:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 3px;
+}
+
+.step {
+  position: relative;
+  border-radius: 2px;
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--border-color);
+  transition: background-color 0.12s ease;
+}
+
+.step:hover {
+  background: rgba(59, 130, 246, 0.35);
+}
+
+.step.on {
+  background: var(--accent-blue);
+  box-shadow: none;
+}
+
+/* The pattern switches structure between this block and the previous one */
+.step.switch {
+  margin-left: 3px;
+}
+
+.step.switch::before {
+  content: '';
+  position: absolute;
+  left: -4.5px;
+  top: -3px;
+  bottom: -3px;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--text-secondary);
 }
 
 .slider-scale {

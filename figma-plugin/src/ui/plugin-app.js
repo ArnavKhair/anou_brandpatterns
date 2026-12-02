@@ -6,19 +6,31 @@
  * controls come from LIVE_CONTROLS per family/sub-style, finish controls always apply.
  * Saved and Pre-Selected preview their patterns in their own tab with the same preview
  * card as the Generator.
+ *
+ * History keeps the last 5 patterns. Back/Next and the page dots move through them; Next only
+ * makes a new pattern from the newest one, and control changes edit the current slot in place.
+ *
+ * Saved patterns are frozen: the finished SVG is stored when you press Save and shown from then
+ * on, so later generator changes never alter them. They're grouped by save date and can be
+ * copied (paste into Figma) or downloaded one at a time. SVGs dropped into figma-plugin/user-saved/
+ * are bundled into the Saved tab at build time.
  */
 
 import { createPRNG } from '../../../src/math.js';
-import { GENERATOR_FAMILIES, COMPOSITION_CONTROLS, generateScene, getLiveControls, normalizeSubMode } from '../../../src/generators/index.js';
+import { GENERATOR_FAMILIES, COMPOSITION_CONTROLS, LAYOUTS, generateScene, getLiveControls, getStepPoints, normalizeLayout, normalizeSubMode, normalizeFoci } from '../../../src/generators/index.js';
 import { runFinishPipeline } from '../../../src/finish-pipeline.js';
 import { writeSVG } from '../../../src/svg-writer.js';
 import { TasteProfileManager } from '../../../src/taste-profile.js';
+import { createStepBlocks, nearestStepIndex, snapControlsToSteps, stepValues } from '../../../src/step-blocks.js';
 import PRESELECTED from 'virtual:preselected';
+import USER_SAVED from 'virtual:usersaved';
 
 import starIcon from './icons/star.svg';
 import arrowLeftIcon from './icons/arrow-uturn-left.svg';
 import arrowRightIcon from './icons/arrow-uturn-right.svg';
 import xMarkIcon from './icons/x-mark.svg';
+import copyIcon from './icons/document-duplicate.svg';
+import downloadIcon from './icons/arrow-down-tray.svg';
 import swatchLight from './icons/swatch-light.svg';
 import swatchAmber from './icons/swatch-amber.svg';
 import swatchDark from './icons/swatch-dark.svg';
@@ -33,6 +45,8 @@ const ICONS = {
   'arrow-uturn-left': inlineIcon(arrowLeftIcon),
   'arrow-uturn-right': inlineIcon(arrowRightIcon),
   'x-mark': inlineIcon(xMarkIcon),
+  'document-duplicate': inlineIcon(copyIcon),
+  'arrow-down-tray': inlineIcon(downloadIcon),
   'swatch-light': inlineIcon(swatchLight),
   'swatch-amber': inlineIcon(swatchAmber),
   'swatch-dark': inlineIcon(swatchDark)
@@ -45,7 +59,9 @@ const THEMES = {
   dark: { bg: '#3F3733', stroke: '#6C625B' }
 };
 
-const MAX_HISTORY = 25;
+/** Patterns kept for Back/Next and the page dots. */
+const MAX_HISTORY = 5;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const PREVIEW_COLOR = 'currentColor';
 const DEFAULTS = { strokeWeight: 1.4, roughness: 0, lineBreaks: 0, weightVariation: 0, overshoot: 0 };
 const CONTROL_LABELS = { complexity: 'Complexity', symmetry: 'Symmetry', focus: 'Focus', annotations: 'Annotations' };
@@ -53,7 +69,7 @@ const FINISH_TAGS = [
   ['weightVariation', 'Variation'],
   ['roughness', 'Rough'],
   ['lineBreaks', 'Breaks'],
-  ['overshoot', 'Overshoot']
+  ['overshoot', 'Reach']
 ];
 
 const post = (msg) => parent.postMessage({ pluginMessage: msg }, '*');
@@ -64,6 +80,22 @@ function recolorSVG(svg, color) {
     .replace(/(stroke|fill)="(?!none)[^"]*"/g, `$1="${color}"`)
     .replace(/(stroke|fill)\s*:\s*(?!none)[^;"]+/g, `$1:${color}`);
 }
+
+const stripMetadata = (svg) => svg.replace(/<metadata[^>]*\/>\s*/g, '').replace(/<metadata[\s\S]*?<\/metadata>\s*/g, '');
+
+/** Save date as the folder name ("dec-2"), a readable label ("Dec 2") and a group key. */
+function saveDate(ts) {
+  const d = new Date(ts || Date.now());
+  const mon = MONTHS[d.getMonth()];
+  const label = `${mon[0].toUpperCase()}${mon.slice(1)} ${d.getDate()}`;
+  return {
+    folder: `${mon}-${d.getDate()}`,
+    label: d.getFullYear() === new Date().getFullYear() ? label : `${label}, ${d.getFullYear()}`
+  };
+}
+
+/** File-safe name for a download: "dec-2--Orbit Systems · Keplerian #1234.svg" */
+const fileName = (folder, label) => `${folder}--${label.replace(/[\\/:*?"<>|]+/g, '-')}.svg`;
 
 /** "Focus", "Symmetry and Focus", "Symmetry, Focus and Annotations" */
 function listWords(words) {
@@ -103,6 +135,8 @@ class PluginApp {
 
     this.history = [];
     this.historyIndex = -1;
+    /** Frozen SVGs of saved patterns: { [savedId]: { svg, savedAt } } */
+    this.snapshots = {};
     this.currentDesign = null;
     this.currentScene = null;
     this.theme = 'light';
@@ -131,6 +165,8 @@ class PluginApp {
         grid: panel.querySelector('[data-role="grid"]'),
         empty: panel.querySelector('[data-role="empty"]'),
         insertBtn: panel.querySelector('[data-role="insert"]'),
+        copyBtn: panel.querySelector('[data-role="copy"]'),
+        downloadBtn: panel.querySelector('[data-role="download"]'),
         pane: new PreviewPane(panel.querySelector('.preview.front')),
         selected: null
       };
@@ -157,6 +193,7 @@ class PluginApp {
       insertNewBtn: $('insert-new-btn'),
       backBtn: $('back-btn'),
       nextBtn: $('next-btn'),
+      dots: $('page-dots'),
 
       resetProfileBtn: $('reset-profile-btn')
     };
@@ -171,39 +208,41 @@ class PluginApp {
     });
   }
 
+  /** Controls are rows of clickable blocks (src/step-blocks.js), not sliders. */
   buildSliders() {
     this.sliders = {};
     document.querySelectorAll('.slider').forEach((host) => {
-      const { key, min, max, step, label, unit = '', rebuild } = host.dataset;
-      const id = `slider-${key}`;
-      const decimals = parseFloat(step) >= 0.1 ? 1 : 2;
+      const { key, label, unit = '', rebuild, hint = '' } = host.dataset;
+      const labelId = `label-${key}`;
       host.innerHTML = `
         <div class="slider-row">
-          <label for="${id}">${label}</label>
-          <input type="range" id="${id}" min="${min}" max="${max}" step="${step}">
+          <span class="lbl" id="${labelId}"${hint ? ` title="${hint}"` : ''}>${label}</span>
+          <div class="steps-host"></div>
           <span class="val"></span>
         </div>`;
-      const input = host.querySelector('input');
       const valEl = host.querySelector('.val');
-      const fmt = (v) => `${v.toFixed(decimals)}${unit}`;
-      const paintFill = () => {
-        const pct = ((parseFloat(input.value) - parseFloat(min)) / (parseFloat(max) - parseFloat(min))) * 100;
-        input.style.setProperty('--fill', `${pct}%`);
-      };
-      this.sliders[key] = { host, input, valEl, fmt, paintFill };
-
-      input.addEventListener('input', () => {
-        const v = parseFloat(input.value);
-        valEl.textContent = fmt(v);
-        paintFill();
-        this.currentDesign.controls[key] = v;
-        if (rebuild) this.rebuildScene({ skipKnockout: true });
-        else this.render({ skipKnockout: true });
-        this.renderTags();
-        this.syncSaveButton();
-        this.scheduleKnockoutFlush();
+      const ctl = createStepBlocks(host.querySelector('.steps-host'), {
+        key,
+        label,
+        labelledBy: labelId,
+        hint,
+        // Stroke weight shows its px value; 0–1 controls show the block number
+        format: (i, v) => (unit ? `${v}${unit}` : `${i + 1}`),
+        onChange: (value, { final, changed, text }) => {
+          if (changed) {
+            valEl.textContent = text;
+            this.currentDesign.controls[key] = value;
+            this.commitToHistory();
+            if (rebuild) this.rebuildScene({ skipKnockout: true });
+            else this.render({ skipKnockout: true });
+            this.renderTags();
+            this.syncSaveButton();
+          }
+          if (final) this.flushKnockout();
+          else this.scheduleKnockoutFlush();
+        }
       });
-      input.addEventListener('change', () => this.flushKnockout());
+      this.sliders[key] = { host, ctl, valEl };
     });
   }
 
@@ -217,20 +256,25 @@ class PluginApp {
     d.insertBtn.addEventListener('click', () => this.insertDesign(this.currentDesign, this.editingSelection ? 'replace' : 'insert'));
     d.insertNewBtn.addEventListener('click', () => this.insertDesign(this.currentDesign, 'insert'));
     this.saved.insertBtn.addEventListener('click', () => this.insertSelectedSaved());
+    this.saved.copyBtn.addEventListener('click', () => this.copySaved(this.saved.selected));
+    this.saved.downloadBtn.addEventListener('click', () => this.downloadSaved(this.saved.selected));
     this.preselected.insertBtn.addEventListener('click', () => this.insertSelectedPreset());
 
     d.swatches.forEach((sw) => sw.addEventListener('click', () => this.setTheme(sw.dataset.theme)));
 
     d.annotationsCheck.addEventListener('change', () => {
       this.currentDesign.controls.annotations = d.annotationsCheck.checked;
+      this.commitToHistory();
       this.rebuildScene();
       this.renderTags();
       this.syncSaveButton();
     });
 
     d.resetProfileBtn.addEventListener('click', () => {
-      if (confirm('Reset your taste profile? This removes every saved pattern.')) {
+      if (confirm('Reset your taste profile? This removes every saved pattern from this plugin. Download any you want to keep first.')) {
         this.tasteProfile.resetProfile();
+        this.snapshots = {};
+        post({ type: 'clear-snapshots' });
         this.renderSaved();
         this.syncSaveButton();
         post({ type: 'notify', message: 'Taste profile reset' });
@@ -269,7 +313,7 @@ class PluginApp {
 
     // Library tabs open with something in the preview
     if (name === 'saved' && !this.saved.selected) {
-      const newest = this.tasteProfile.savedDesigns[this.tasteProfile.savedDesigns.length - 1];
+      const newest = this.savedEntries()[0];
       if (newest) this.selectSaved(newest.id);
     } else if (name === 'preselected' && this.preselected.selected === null && PRESELECTED.length) {
       this.selectPreset(0);
@@ -292,6 +336,8 @@ class PluginApp {
   onPluginMessage(msg) {
     if (msg.type === 'init-profile') {
       this.tasteProfile.hydrate(msg.data);
+      this.snapshots = msg.snapshots || {};
+      this.backfillSnapshots();
       this.renderSaved();
       this.start();
     } else if (msg.type === 'selection-atom') {
@@ -337,7 +383,9 @@ class PluginApp {
         weightVariation: controls.weightVariation ?? 0,
         roughness: controls.roughness ?? 0,
         lineBreaks: controls.lineBreaks ?? 0,
-        overshoot: controls.overshoot ?? 0
+        overshoot: controls.overshoot ?? 0,
+        layout: normalizeLayout(controls.layout),
+        foci: normalizeFoci(controls.foci)
       }
     };
   }
@@ -351,28 +399,61 @@ class PluginApp {
 
   // ---------- History ----------
 
+  /** Adds a pattern after the newest one (the oldest drops off past MAX_HISTORY) and selects it. */
   pushHistory(design) {
-    if (this.historyIndex < this.history.length - 1) {
-      this.history = this.history.slice(0, this.historyIndex + 1);
-    }
     this.history.push(design);
-    if (this.history.length > MAX_HISTORY) this.history.shift();
+    while (this.history.length > MAX_HISTORY) this.history.shift();
     this.historyIndex = this.history.length - 1;
   }
 
+  /** Control changes edit the current slot, so they survive moving through history. */
+  commitToHistory() {
+    if (this.currentDesign && this.history[this.historyIndex]) {
+      this.history[this.historyIndex] = JSON.parse(JSON.stringify(this.currentDesign));
+      this.renderDots();
+    }
+  }
+
+  goTo(index) {
+    if (index < 0 || index >= this.history.length || index === this.historyIndex) return;
+    this.historyIndex = index;
+    this.loadDesign(this.history[index]);
+  }
+
   next() {
+    // Moving forward through history comes first; only the newest slot makes a new pattern
+    if (this.historyIndex < this.history.length - 1) {
+      this.goTo(this.historyIndex + 1);
+      return;
+    }
     // No locks: they only affected the next pattern, not the current preview.
     const r = this.tasteProfile.generateNext({}, this.currentDesign || {});
     const design = this.cleanDesign({ family: r.family, seed: r.seed, controls: r.controls });
+    snapControlsToSteps(design.controls);
     this.pushHistory(design);
     this.loadDesign(design);
   }
 
   back() {
-    if (this.historyIndex > 0) {
-      this.historyIndex--;
-      this.loadDesign(this.history[this.historyIndex]);
-    }
+    this.goTo(this.historyIndex - 1);
+  }
+
+  /** iOS-style page dots, one per pattern in history. */
+  renderDots() {
+    const host = this.dom.dots;
+    host.innerHTML = '';
+    if (this.history.length < 2) return;
+    this.history.forEach((design, i) => {
+      const on = i === this.historyIndex;
+      const dot = document.createElement('button');
+      dot.className = `page-dot${on ? ' active' : ''}`;
+      dot.setAttribute('role', 'tab');
+      dot.setAttribute('aria-selected', String(on));
+      dot.setAttribute('aria-label', `Pattern ${i + 1} of ${this.history.length}: ${this.patternLabel(design)}`);
+      dot.title = this.patternLabel(design);
+      dot.addEventListener('click', () => this.goTo(i));
+      host.appendChild(dot);
+    });
   }
 
   loadDesign(design) {
@@ -382,6 +463,7 @@ class PluginApp {
     this.rebuildScene();
     this.renderTags();
     this.renderStack();
+    this.renderDots();
     this.syncSaveButton();
     this.dom.backBtn.disabled = this.historyIndex <= 0;
   }
@@ -411,10 +493,10 @@ class PluginApp {
 
     for (const [key, s] of Object.entries(this.sliders)) {
       const v = c[key] ?? DEFAULTS[key] ?? 0;
-      s.input.value = v;
-      s.valEl.textContent = s.fmt(v);
-      s.paintFill();
-      if (s.host.dataset.rebuild) s.host.classList.toggle('hidden', !live.includes(key));
+      s.valEl.textContent = s.ctl.setValue(v);
+      // Only per-family composition controls hide; Focal points works on every family
+      if (COMPOSITION_CONTROLS.includes(key)) s.host.classList.toggle('hidden', !live.includes(key));
+      this.renderStepTicks(key, s);
     }
     this.dom.annotationsRow.classList.toggle('hidden', !live.includes('annotations'));
     this.dom.annotationsCheck.checked = !!c.annotations;
@@ -426,16 +508,28 @@ class PluginApp {
       : '';
   }
 
+  /** Marks the gap between two blocks where the pattern switches structure (e.g. square → hex). */
+  renderStepTicks(key, s) {
+    s.ctl.setSwitches(getStepPoints(this.currentDesign.family, this.currentDesign.controls.subMode)[key] || []);
+  }
+
   renderTags() {
     const c = this.currentDesign.controls;
     const tags = [];
     const sub = this.subModeLabel(this.currentDesign);
     if (sub) tags.push({ text: sub });
+    const foci = normalizeFoci(c.foci);
+    if (foci > 1) tags.push({ text: `${foci} focal points` });
+    const layout = LAYOUTS.find((l) => l.id === normalizeLayout(c.layout));
+    // With several focal points only the Ruled layout still applies
+    if (layout && layout.id !== 'single' && (foci === 1 || layout.id === 'rules')) tags.push({ text: layout.label });
     if (c.annotations && getLiveControls(this.currentDesign.family, c.subMode).includes('annotations')) {
       tags.push({ text: 'Annotations' });
     }
     for (const [key, label] of FINISH_TAGS) {
-      if ((c[key] ?? 0) > 0) tags.push({ text: `${label} ${c[key].toFixed(2)}` });
+      if ((c[key] ?? 0) > 0) {
+        tags.push({ text: `${label} ${nearestStepIndex(stepValues(key), c[key]) + 1}` });
+      }
     }
     if (tags.length <= 1) tags.push({ text: 'Clean finish', muted: true });
 
@@ -473,6 +567,8 @@ class PluginApp {
     return this.tasteProfile.savedDesigns.find((f) =>
       f.family === d.family && f.seed === d.seed &&
       normalizeSubMode(f.family, f.subMode) === d.controls.subMode &&
+      normalizeLayout(f.layout) === normalizeLayout(d.controls.layout) &&
+      normalizeFoci(f.foci) === normalizeFoci(d.controls.foci) &&
       !!f.annotations === !!d.controls.annotations &&
       keys.every((k) => Math.abs((f[k] ?? DEFAULTS[k] ?? 0) - (d.controls[k] ?? DEFAULTS[k] ?? 0)) < 1e-6)
     ) || null;
@@ -492,7 +588,8 @@ class PluginApp {
     if (existing) {
       this.removeSaved(existing.id);
     } else {
-      this.tasteProfile.saveDesign(this.currentDesign);
+      const saved = this.tasteProfile.saveDesign(this.currentDesign);
+      this.storeSnapshot(saved.id, this.designSVG(this.currentDesign, { full: true }), saved.timestamp);
       post({ type: 'notify', message: 'Saved. Next will lean toward patterns like this.' });
       this.renderSaved();
     }
@@ -585,51 +682,146 @@ class PluginApp {
     return card;
   }
 
-  savedById(id) {
-    return this.tasteProfile.savedDesigns.find((f) => f.id === id) || null;
+  /** Stores a saved pattern's finished SVG (in currentColor) so it never changes again. */
+  storeSnapshot(id, svg, savedAt) {
+    const snap = { svg: stripMetadata(svg), savedAt: savedAt || Date.now() };
+    this.snapshots[id] = snap;
+    post({ type: 'save-snapshot', id, ...snap });
+  }
+
+  /** Saves made before snapshots existed are frozen once, with today's generators. */
+  backfillSnapshots() {
+    for (const fav of this.tasteProfile.savedDesigns) {
+      if (this.snapshots[fav.id]) continue;
+      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav });
+      const svg = this.designSVG(design, { full: true });
+      if (svg) this.storeSnapshot(fav.id, svg, fav.timestamp);
+    }
+  }
+
+  /**
+   * Everything in the Saved tab, newest first: this person's saves (frozen snapshots, removable)
+   * then SVGs bundled from figma-plugin/user-saved/ (read-only).
+   */
+  savedEntries() {
+    const entries = this.tasteProfile.savedDesigns.slice().reverse().map((fav) => {
+      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav });
+      const snap = this.snapshots[fav.id];
+      const savedAt = snap?.savedAt || fav.timestamp || Date.now();
+      const date = saveDate(savedAt);
+      const label = this.patternLabel(design);
+      return {
+        id: fav.id,
+        local: true,
+        design,
+        label,
+        // Outside Figma (no storage) there may be no snapshot yet: render it
+        svg: snap?.svg || this.designSVG(design, { full: true }),
+        folder: date.folder,
+        group: date.label,
+        time: savedAt,
+        file: fileName(date.folder, label)
+      };
+    });
+    const localFiles = new Set(entries.map((e) => e.file.toLowerCase()));
+    USER_SAVED.forEach((item, i) => {
+      const file = fileName(item.date, item.name);
+      if (localFiles.has(file.toLowerCase())) return;
+      entries.push({
+        id: `bundled-${i}`,
+        local: false,
+        design: null,
+        label: item.name,
+        svg: recolorSVG(item.svg, PREVIEW_COLOR),
+        folder: item.date,
+        group: item.label,
+        time: item.mtime,
+        file
+      });
+    });
+    return entries.sort((a, b) => b.time - a.time);
+  }
+
+  savedEntry(id) {
+    return this.savedEntries().find((e) => e.id === id) || null;
+  }
+
+  /** A small icon button on a card that doesn't also select the card. */
+  cardTool(icon, title, onClick) {
+    const btn = document.createElement('button');
+    btn.className = 'card-del';
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.innerHTML = `<span class="icon">${ICONS[icon]}</span>`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
   }
 
   renderSaved() {
-    const favs = this.tasteProfile.savedDesigns;
+    const entries = this.savedEntries();
     const lib = this.saved;
-    this.dom.savedCount.textContent = favs.length ? String(favs.length) : '';
-    lib.empty.classList.toggle('hidden', favs.length > 0);
-    this.dom.resetProfileBtn.classList.toggle('hidden', favs.length === 0);
+    const own = this.tasteProfile.savedDesigns.length;
+    this.dom.savedCount.textContent = entries.length ? String(entries.length) : '';
+    lib.empty.classList.toggle('hidden', entries.length > 0);
+    this.dom.resetProfileBtn.classList.toggle('hidden', own === 0);
     lib.grid.innerHTML = '';
 
-    favs.slice().reverse().forEach((fav) => {
-      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav });
-      const label = this.patternLabel(design);
-      const card = this.makeCard(this.designSVG(design), label, () => this.selectSaved(fav.id));
-      card.dataset.id = fav.id;
-      const del = document.createElement('button');
-      del.className = 'card-del';
-      del.title = 'Remove from Saved';
-      del.setAttribute('aria-label', `Remove ${label} from Saved`);
-      del.innerHTML = `<span class="icon">${ICONS['x-mark']}</span>`;
-      del.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.removeSaved(fav.id);
-        this.syncSaveButton();
-      });
-      card.appendChild(del);
-      lib.grid.appendChild(card);
-    });
+    // One section per save date, newest first
+    const groups = new Map();
+    for (const e of entries) {
+      if (!groups.has(e.group)) groups.set(e.group, []);
+      groups.get(e.group).push(e);
+    }
+    for (const [label, items] of groups) {
+      const section = document.createElement('section');
+      section.className = 'date-group';
+      section.innerHTML = `<h3 class="group-head"><strong></strong><span></span></h3><div class="grid"></div>`;
+      section.querySelector('strong').textContent = label;
+      section.querySelector('span').textContent = `${items.length}`;
+      const grid = section.querySelector('.grid');
+      for (const e of items) {
+        const card = this.makeCard(e.svg, e.label, () => this.selectSaved(e.id));
+        card.dataset.id = e.id;
+        const tools = document.createElement('div');
+        tools.className = 'card-tools';
+        tools.appendChild(this.cardTool('document-duplicate', `Copy ${e.label} as SVG`, () => this.copySaved(e.id)));
+        tools.appendChild(this.cardTool('arrow-down-tray', `Download ${e.label}`, () => this.downloadSaved(e.id)));
+        if (e.local) {
+          tools.appendChild(this.cardTool('x-mark', `Remove ${e.label} from Saved`, () => {
+            this.removeSaved(e.id);
+            this.syncSaveButton();
+          }));
+        } else {
+          const tag = document.createElement('span');
+          tag.className = 'card-tag';
+          tag.textContent = 'Shared';
+          tag.title = 'From figma-plugin/user-saved/';
+          card.appendChild(tag);
+        }
+        card.appendChild(tools);
+        grid.appendChild(card);
+      }
+      lib.grid.appendChild(section);
+    }
 
-    if (lib.selected && !this.savedById(lib.selected)) lib.selected = null;
+    if (lib.selected && !entries.some((e) => e.id === lib.selected)) lib.selected = null;
     if (lib.selected) this.selectSaved(lib.selected);
     else this.clearLibrary(lib);
   }
 
   selectSaved(id) {
-    const fav = this.savedById(id);
+    const entry = this.savedEntry(id);
     const lib = this.saved;
-    if (!fav) return;
+    if (!entry) return;
     lib.selected = id;
-    const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav });
-    lib.design = design;
-    lib.pane.show(this.designSVG(design, { full: true }), this.patternLabel(design));
+    lib.design = entry.design;
+    lib.pane.show(entry.svg, entry.label);
     lib.insertBtn.disabled = false;
+    lib.copyBtn.disabled = false;
+    lib.downloadBtn.disabled = false;
     lib.grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('selected', c.dataset.id === id));
   }
 
@@ -637,21 +829,87 @@ class PluginApp {
     const lib = this.saved;
     if (lib.selected === id) {
       // Keep the preview filled: move to the neighbour of the removed card
-      const ids = this.tasteProfile.savedDesigns.slice().reverse().map((f) => f.id);
+      const ids = this.savedEntries().map((e) => e.id);
       const i = ids.indexOf(id);
       lib.selected = ids[i + 1] || ids[i - 1] || null;
     }
     this.tasteProfile.removeSavedDesign(id);
+    delete this.snapshots[id];
+    post({ type: 'delete-snapshot', id });
     this.renderSaved();
   }
 
+  /** The frozen SVG in the current theme's stroke color. */
+  themedSavedSVG(entry) {
+    return recolorSVG(entry.svg, THEMES[this.theme].stroke);
+  }
+
   insertSelectedSaved() {
-    if (this.saved.selected && this.saved.design) this.insertDesign(this.saved.design, 'insert');
+    const entry = this.savedEntry(this.saved.selected);
+    if (!entry) return;
+    if (entry.local) {
+      // The frozen artwork, with its settings attached so it can still be reopened in the Generator
+      const d = entry.design;
+      post({
+        type: 'insert',
+        svg: this.themedSavedSVG(entry),
+        name: `Anou / ${entry.label}`,
+        state: { family: d.family, seed: d.seed, controls: d.controls, theme: this.theme }
+      });
+    } else {
+      post({ type: 'insert-svg', svg: this.themedSavedSVG(entry), name: `Anou / ${entry.label}`, preset: entry.label });
+    }
+  }
+
+  /** Copies the SVG as text: pasting it on a Figma canvas gives editable vectors. */
+  copySaved(id) {
+    const entry = this.savedEntry(id);
+    if (!entry) return;
+    const text = this.themedSavedSVG(entry);
+    // execCommand first: the plugin iframe usually blocks the async Clipboard API
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    ta.remove();
+    const done = (success) => post({
+      type: 'notify',
+      message: success ? 'SVG copied. Paste anywhere in Figma (⌘V).' : 'Couldn\'t copy. Use Download instead.'
+    });
+    if (ok) done(true);
+    else if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => done(true), () => done(false));
+    else done(false);
+  }
+
+  /** Downloads one pattern as "dec-2--Name.svg" (drop it into figma-plugin/user-saved/ to share it). */
+  downloadSaved(id) {
+    const entry = this.savedEntry(id);
+    if (!entry) return;
+    const svg = this.themedSavedSVG(entry);
+    const blob = new Blob([svg.startsWith('<?xml') ? svg : `<?xml version="1.0" encoding="UTF-8"?>\n${svg}`], { type: 'image/svg+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = entry.file;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   clearLibrary(lib) {
     lib.pane.clear();
     lib.insertBtn.disabled = true;
+    if (lib.copyBtn) lib.copyBtn.disabled = true;
+    if (lib.downloadBtn) lib.downloadBtn.disabled = true;
     lib.design = null;
   }
 

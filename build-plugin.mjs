@@ -3,6 +3,9 @@
  *   - dist/code.js : main thread (bundled, ES2017 for Figma's sandbox)
  *   - dist/ui.html : index.html with ui.css + bundled plugin-app.js inlined (Figma loads one file)
  *   - Every *.svg in figma-plugin/src/pre-selected/ is bundled into the UI (Pre-Selected tab)
+ *   - Every *.svg in figma-plugin/user-saved/ is bundled into the Saved tab, grouped by save date:
+ *     either in a date folder (user-saved/dec-2/Name.svg) or loose with a date prefix
+ *     (user-saved/dec-2--Name.svg, the name the plugin's Download button gives)
  *
  * Usage: node build-plugin.mjs [--watch]
  */
@@ -15,6 +18,8 @@ const ROOT = 'figma-plugin';
 const SRC = path.join(ROOT, 'src');
 const DIST = path.join(ROOT, 'dist');
 const PRESELECTED = path.join(SRC, 'pre-selected');
+const USER_SAVED = path.join(ROOT, 'user-saved');
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const watch = process.argv.includes('--watch');
 
 fs.mkdirSync(DIST, { recursive: true });
@@ -43,6 +48,50 @@ const preselectedPlugin = {
   }
 };
 
+/** "dec-2" -> "Dec 2"; anything else is shown as written. */
+function dateLabel(date) {
+  const m = /^([a-z]{3})-(\d{1,2})$/i.exec(date);
+  if (!m || !MONTHS.includes(m[1].toLowerCase())) return date;
+  return `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${Number(m[2])}`;
+}
+
+const readSvg = (file) => fs.readFileSync(file, 'utf8')
+  .replace(/<\?xml[^>]*>\s*/g, '')
+  .replace(/<!DOCTYPE[^>]*>\s*/gi, '');
+
+/** `import USER_SAVED from 'virtual:usersaved'` -> [{ date, label, name, svg, mtime }], newest first. */
+const userSavedPlugin = {
+  name: 'usersaved',
+  setup(build) {
+    build.onResolve({ filter: /^virtual:usersaved$/ }, () => ({ path: 'usersaved', namespace: 'virtual-usersaved' }));
+    build.onLoad({ filter: /.*/, namespace: 'virtual-usersaved' }, () => {
+      const items = [];
+      const add = (file, date, name) => items.push({
+        date,
+        label: dateLabel(date),
+        name: name.replace(/\.svg$/i, '').trim(),
+        svg: readSvg(file),
+        mtime: fs.statSync(file).mtimeMs
+      });
+      if (fs.existsSync(USER_SAVED)) {
+        for (const entry of fs.readdirSync(USER_SAVED, { withFileTypes: true })) {
+          const full = path.join(USER_SAVED, entry.name);
+          if (entry.isDirectory()) {
+            for (const f of fs.readdirSync(full)) {
+              if (f.toLowerCase().endsWith('.svg')) add(path.join(full, f), entry.name, f);
+            }
+          } else if (entry.name.toLowerCase().endsWith('.svg')) {
+            const m = /^(.+?)--(.+)$/.exec(entry.name);
+            add(full, m ? m[1] : 'undated', m ? m[2] : entry.name);
+          }
+        }
+      }
+      items.sort((a, b) => b.mtime - a.mtime);
+      return { contents: `export default ${JSON.stringify(items)};`, loader: 'js' };
+    });
+  }
+};
+
 async function buildAll() {
   const t0 = Date.now();
 
@@ -54,7 +103,7 @@ async function buildAll() {
     entryPoints: [path.join(SRC, 'ui', 'plugin-app.js')],
     minify: true,
     loader: { '.svg': 'text' },
-    plugins: [preselectedPlugin]
+    plugins: [preselectedPlugin, userSavedPlugin]
   });
   const css = fs.readFileSync(path.join(SRC, 'ui', 'ui.css'), 'utf8');
   const html = fs.readFileSync(path.join(SRC, 'ui', 'index.html'), 'utf8')
@@ -77,4 +126,6 @@ if (watch) {
   };
   fs.watch(SRC, { recursive: true }, rebuild);
   fs.watch('src', { recursive: true }, rebuild);
+  fs.mkdirSync(USER_SAVED, { recursive: true });
+  fs.watch(USER_SAVED, { recursive: true }, rebuild);
 }

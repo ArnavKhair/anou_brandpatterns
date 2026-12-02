@@ -29,6 +29,14 @@ export function generateParticleBurst(prng, controls = {}) {
   const phase2 = prng.range(0, Math.PI * 2);
   const freq1 = prng.choice([2, 3, 4]);
   const freq2 = prng.choice([5, 6, 7]);
+  const filledHeads = prng.boolean(0.3);
+  // Long streaks running out past the burst on both sides (as in the reference plates).
+  // They read as axis rules, so they are annotation: drawn only when the user ticks Annotations.
+  const streakDraw = prng.boolean(0.45) ? prng.rangeInt(2, 4) : 0;
+  const streakCount = annotations ? Math.max(2, streakDraw) : 0;
+  const streakRot = prng.boolean(0.7) ? 0 : prng.range(-0.5, 0.5);
+  const streaks = [];
+  for (let k = 0; k < 4; k++) streaks.push({ off: prng.range(-0.18, 0.18), len: prng.range(1.15, 1.4) });
 
   for (let i = 0; i < N; i++) {
     const jitter = prng.range(-maxJitter, maxJitter);
@@ -43,14 +51,31 @@ export function generateParticleBurst(prng, controls = {}) {
     const p2 = { x: len * Math.cos(theta), y: len * Math.sin(theta) };
     const isAccent = (clampedWave > 0.82 && i % 4 === 0);
 
-    scene.addPath([p1, p2], {
+    const rayIdx = scene.addPath([p1, p2], {
       role: isAccent ? 'accent' : 'primary',
       isPolygonal: true,
-      zPriority: isAccent ? 8 : 5
+      zPriority: isAccent ? 8 : 5,
+      reachEnds: 'end'
     });
 
+    // The arrowhead rides the ray's tip, so it moves out with Reach
     const rayAng = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-    scene.addArrow(p2.x, p2.y, rayAng, 6.5, { filled: false, role: 'node' });
+    scene.addArrow(p2.x, p2.y, rayAng, 6.5, {
+      filled: filledHeads && isAccent,
+      role: 'node',
+      anchor: { path: rayIdx, end: 'end' }
+    });
+  }
+
+  const cs = Math.cos(streakRot), sn = Math.sin(streakRot);
+  for (let k = 0; k < streakCount; k++) {
+    const { off, len } = streaks[k];
+    const y = off * R;
+    const a = { x: -R * len, y }, b = { x: R * len, y };
+    scene.addPath(
+      [{ x: a.x * cs - a.y * sn, y: a.x * sn + a.y * cs }, { x: b.x * cs - b.y * sn, y: b.x * sn + b.y * cs }],
+      { role: 'annotation', isPolygonal: true, zPriority: 2 }
+    );
   }
 
   // Clean inner clear-zone ring & origin dot

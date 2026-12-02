@@ -55,12 +55,45 @@ export function runStylePass(scene, finishControls = {}) {
 
   const isClean = roughness <= 0.01 && lineBreaks <= 0.01;
   const seenSignatures = new Set();
+  const reach = overshoot;
 
-  for (const el of scene.paths) {
+  // Arrows anchored to a path end follow that end when Reach extends it
+  const anchoredPaths = new Set(outputArrows.filter(a => a.anchor).map(a => a.anchor.path));
+  const pathEnds = new Map();
+  const recordEnds = (idx, pts) => {
+    if (!anchoredPaths.has(idx) || !pts || pts.length < 2) return;
+    const n = pts.length;
+    pathEnds.set(idx, {
+      start: { x: pts[0].x, y: pts[0].y, angle: Math.atan2(pts[0].y - pts[1].y, pts[0].x - pts[1].x) },
+      end: { x: pts[n - 1].x, y: pts[n - 1].y, angle: Math.atan2(pts[n - 1].y - pts[n - 2].y, pts[n - 1].x - pts[n - 2].x) }
+    });
+  };
+
+  for (let idx = 0; idx < scene.paths.length; idx++) {
+    let el = scene.paths[idx];
+    if (reach > 0.01 && el.outer) {
+      el = scaleAboutCenter(el, 1 + REACH_OUTER_GROWTH * reach, scene.width / 2, scene.height / 2);
+    }
     const { tierWidth, tierOpacity, dashArray } = resolveTierStyle(el, strokeWeight);
+    const wantsReach = reach > 0.01 && el.allowOvershoot && el.role !== 'annotation' && el.reachEnds !== 'none';
+
+    // Reach on a closed shape: open it with crossing tangent tails (or extend every straight edge)
+    if (wantsReach && el.isClosed) {
+      const reachPrng = createPRNG(((el.seed || 12345) ^ 0x5eed) >>> 0);
+      const pieces = openClosedForReach(el, reach, reachPrng);
+      for (const piece of pieces) {
+        processPolylineElement(piece, finishControls, tierWidth, tierOpacity, dashArray, outputPaths, outputDots);
+      }
+      continue;
+    }
 
     // Analytic primitives (circle, ellipse, arc) stay exact when clean
     if (el.kind === 'circle' || el.kind === 'ellipse' || el.kind === 'arc') {
+      if (el.kind === 'arc' && wantsReach) {
+        el = extendArc(el, reach, createPRNG(((el.seed || 12345) ^ 0x5eed) >>> 0));
+      }
+      if (el.kind === 'arc') recordEnds(idx, sampleEllipse(el.cx, el.cy, el.rx, el.ry, el.rotation || 0, el.startAngle, el.endAngle, 48));
+
       if (isClean && weightVariation <= 0.05) {
         if (el.taper && el.kind === 'arc') {
           emitTaperedArc(el, tierWidth, tierOpacity, outputPaths, outputDots);
@@ -83,7 +116,7 @@ export function runStylePass(scene, finishControls = {}) {
           : sampleEllipse(el.cx, el.cy, el.rx, el.ry, el.rotation || 0, el.startAngle, el.endAngle, 48);
 
       processPolylineElement(
-        { ...el, kind: 'polyline', points: pts },
+        { ...el, kind: 'polyline', points: pts, allowOvershoot: false },
         finishControls,
         tierWidth,
         tierOpacity,
@@ -102,7 +135,7 @@ export function runStylePass(scene, finishControls = {}) {
     if (sig && seenSignatures.has(sig)) continue;
     if (sig) seenSignatures.add(sig);
 
-    processPolylineElement(
+    const finalPts = processPolylineElement(
       { ...el, points: rawPts },
       finishControls,
       tierWidth,
@@ -111,6 +144,18 @@ export function runStylePass(scene, finishControls = {}) {
       outputPaths,
       outputDots
     );
+    recordEnds(idx, finalPts);
+  }
+
+  for (const arrow of outputArrows) {
+    if (!arrow.anchor) continue;
+    const ends = pathEnds.get(arrow.anchor.path);
+    const end = ends && ends[arrow.anchor.end === 'start' ? 'start' : 'end'];
+    if (end) {
+      arrow.x = end.x;
+      arrow.y = end.y;
+      arrow.angle = end.angle;
+    }
   }
 
   return {
@@ -122,6 +167,7 @@ export function runStylePass(scene, finishControls = {}) {
   };
 }
 
+/** Returns the element's points after Reach (before roughness), for anchored arrows. */
 function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dashArray, outputPaths, outputDots) {
   const {
     roughness = 0,
@@ -134,9 +180,14 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
   const noise = createNoise((el.seed || 12345) ^ 0xabcdef);
 
   let pts = el.points.slice();
-  if (overshoot > 0.01 && el.allowOvershoot && !el.isClosed) {
-    pts = applyOvershoot(pts, overshoot, prng);
+  if (overshoot > 0.01 && el.allowOvershoot && el.role !== 'annotation' && !el.isClosed && el.reachEnds !== 'none') {
+    pts = applyOvershoot(pts, overshoot, createPRNG(((el.seed || 12345) ^ 0x5eed) >>> 0), {
+      straight: el.isPolygonal || el.tangentReach,
+      ends: el.reachEnds || 'both',
+      share: el.reachShare || REACH_MAX_SHARE
+    });
   }
+  const result = pts;
 
   // Exact polygonal/straight geometry when clean
   if (el.isPolygonal && roughness <= 0.01) {
@@ -162,17 +213,17 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
         dashArray
       });
     }
-    return;
+    return result;
   }
 
   // Clean curved path -> Eager Schneider cubic Bézier fitting (ε = 0.15px)
   if (roughness <= 0.01 && lineBreaks <= 0.01 && weightVariation <= 0.05) {
     const segments = fitCubicBeziers(pts, 0.15, el.isClosed);
-    if (segments.length === 0) return;
+    if (segments.length === 0) return result;
 
     if (el.taper) {
       emitTaperedBeziers(segments, el, tierWidth, tierOpacity, outputPaths, outputDots);
-      return;
+      return result;
     }
 
     outputPaths.push({
@@ -188,13 +239,13 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
       opacity: tierOpacity,
       dashArray
     });
-    return;
+    return result;
   }
 
   // Roughness / LineBreaks / WeightVariation path (user-adjusted only)
   const step = Math.max(6, Math.min(18, totalPolylineLength(pts) / 120));
   let resampled = resamplePolyline(pts, step);
-  if (resampled.length < 2) return;
+  if (resampled.length < 2) return result;
 
   let subPaths = [resampled];
   if (lineBreaks > 0.01 && el.allowBreak) {
@@ -225,6 +276,7 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
       emitChunkedWeightVariation(displaced, el, tierWidth, weightVariation, dashArray, isContinuousClosed, outputPaths, tierOpacity);
     }
   }
+  return result;
 }
 
 function emitTaperedArc(el, tierWidth, tierOpacity, outputPaths, outputDots) {
@@ -666,6 +718,16 @@ function slicePolylineByArcLength(flat, cum, startLen, endLen) {
 // ============================================================================
 
 function resolveTierStyle(el, baseWeight) {
+  const style = resolveTierStyleBase(el, baseWeight);
+  if (el.dotted) {
+    // Round caps turn near-zero dashes into dots
+    style.dashArray = `0.1 ${(el.dotSpacing || 6).toFixed(1)}`;
+    style.tierWidth = Math.max(style.tierWidth, 1.6);
+  }
+  return style;
+}
+
+function resolveTierStyleBase(el, baseWeight) {
   const role = el.role || 'primary';
   const isBack = el.visibility === 'back';
 
@@ -732,19 +794,169 @@ function buildPathSignature(points) {
   return fwd < rev ? fwd : rev;
 }
 
-function applyOvershoot(points, overshootAmount, prng) {
+// ============================================================================
+// Reach (overshoot): strokes run past their ends
+// ============================================================================
+
+const REACH_MAX_SHARE = 0.4;   // up to 40% of the stroke's length per end
+const REACH_MAX_LEN = 320;     // px on the 1000px canvas
+const REACH_MAX_TURN = Math.PI / 3; // curved ends keep bending, up to 60°
+const REACH_OUTER_GROWTH = 0.5;     // outer shapes grow up to 1.5x, past the canvas edge
+
+/** The figure's outer shape grows about the canvas centre so it breaks the frame. */
+function scaleAboutCenter(el, k, cx, cy) {
+  const map = (p) => ({ x: cx + (p.x - cx) * k, y: cy + (p.y - cy) * k });
+  if (el.kind === 'circle') {
+    const c = map({ x: el.cx, y: el.cy });
+    return { ...el, cx: c.x, cy: c.y, r: el.r * k };
+  }
+  if (el.kind === 'ellipse' || el.kind === 'arc') {
+    const c = map({ x: el.cx, y: el.cy });
+    return { ...el, cx: c.x, cy: c.y, rx: el.rx * k, ry: el.ry * k };
+  }
+  if (el.points) return { ...el, points: el.points.map(map) };
+  return el;
+}
+
+const REACH_EDGE_SHARE = 0.16;  // straight edges of closed shapes: drafting-style corner overshoot
+
+function reachLength(totalLen, amount, prng, share = REACH_MAX_SHARE) {
+  return Math.min(totalLen * share, REACH_MAX_LEN) * amount * prng.range(0.6, 1.1);
+}
+
+/**
+ * Extends an open polyline at its ends. Straight lines continue straight; curves keep
+ * their end curvature (capped at 60° of extra turn) so spirals and field lines sweep on.
+ */
+function applyOvershoot(points, amount, prng, { straight = false, ends = 'both', share = REACH_MAX_SHARE } = {}) {
   const n = points.length;
   if (n < 2) return points;
   const totalLen = totalPolylineLength(points);
-  const extLen = totalLen * 0.06 * overshootAmount;
-  if (extLen < 1) return points;
+  // Always draw both lengths so each end is stable whichever ends are allowed
+  const lenStart = reachLength(totalLen, amount, prng, share);
+  const lenEnd = reachLength(totalLen, amount, prng, share);
 
-  const res = points.slice();
-  const vStart = Vec2.normalize(Vec2.sub(points[0], points[1]));
-  res.unshift(Vec2.add(points[0], Vec2.scale(vStart, extLen * prng.range(0.7, 1.2))));
-  const vEnd = Vec2.normalize(Vec2.sub(points[n - 1], points[n - 2]));
-  res.push(Vec2.add(points[n - 1], Vec2.scale(vEnd, extLen * prng.range(0.7, 1.2))));
+  let res = points.slice();
+  if ((ends === 'both' || ends === 'end') && lenEnd >= 1) {
+    res = res.concat(extendEnd(res, lenEnd, straight, totalLen));
+  }
+  if ((ends === 'both' || ends === 'start') && lenStart >= 1) {
+    const rev = res.slice().reverse();
+    res = extendEnd(rev, lenStart, straight, totalLen).reverse().concat(res);
+  }
   return res;
+}
+
+/** Points continuing past the last point of `pts` for `len` px. */
+function extendEnd(pts, len, straight, totalLen) {
+  const n = pts.length;
+  const last = pts[n - 1];
+  const prev = pts[n - 2];
+  let heading = Math.atan2(last.y - prev.y, last.x - prev.x);
+
+  let kappa = 0;
+  if (!straight && n >= 3) {
+    // Heading change over a short window behind the end gives the end curvature
+    const window = Math.min(40, totalLen * 0.25);
+    let acc = 0;
+    let j = n - 2;
+    while (j > 0 && acc < window) {
+      acc += Vec2.dist(pts[j], pts[j - 1]);
+      j--;
+    }
+    if (acc > 1e-3) {
+      const h0 = Math.atan2(pts[j + 1].y - pts[j].y, pts[j + 1].x - pts[j].x);
+      let dh = heading - h0;
+      while (dh > Math.PI) dh -= Math.PI * 2;
+      while (dh < -Math.PI) dh += Math.PI * 2;
+      kappa = dh / acc;
+      const maxK = REACH_MAX_TURN / len;
+      kappa = Math.max(-maxK, Math.min(maxK, kappa));
+    }
+  }
+
+  if (Math.abs(kappa) < 1e-5) {
+    return [{ x: last.x + Math.cos(heading) * len, y: last.y + Math.sin(heading) * len }];
+  }
+  const out = [];
+  const steps = Math.max(2, Math.ceil(len / 4));
+  const ds = len / steps;
+  let x = last.x, y = last.y;
+  for (let i = 0; i < steps; i++) {
+    heading += kappa * ds;
+    x += Math.cos(heading) * ds;
+    y += Math.sin(heading) * ds;
+    out.push({ x, y });
+  }
+  return out;
+}
+
+/** Arcs keep their exact analytic form: Reach adds sweep at either end (up to 60°). */
+function extendArc(el, amount, prng) {
+  const span = el.endAngle - el.startAngle;
+  const dir = span >= 0 ? 1 : -1;
+  const maxExt = Math.min(REACH_MAX_TURN, Math.abs(span) * 0.45);
+  let extStart = amount * prng.range(0.6, 1.0) * maxExt;
+  let extEnd = amount * prng.range(0.6, 1.0) * maxExt;
+  const ends = el.reachEnds || 'both';
+  if (ends === 'end' || ends === 'none') extStart = 0;
+  if (ends === 'start' || ends === 'none') extEnd = 0;
+  const room = Math.PI * 2 - 0.08 - Math.abs(span);
+  if (extStart + extEnd > room) {
+    const k = Math.max(0, room) / (extStart + extEnd);
+    extStart *= k;
+    extEnd *= k;
+  }
+  return { ...el, startAngle: el.startAngle - dir * extStart, endAngle: el.endAngle + dir * extEnd };
+}
+
+/**
+ * Opens a closed shape for Reach. Straight-edged shapes extend every edge past its corners
+ * (drafting style). Curved shapes open at a seeded point with a small gap, and both ends
+ * run off along their tangents so the tails cross.
+ */
+function openClosedForReach(el, amount, prng) {
+  const base = { ...el, isClosed: false, allowOvershoot: true, reachEnds: 'both', tangentReach: true };
+
+  if (el.kind === 'polyline' && el.isPolygonal) {
+    const pts = cleanZeroLengthPoints(el.points);
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      if (Vec2.dist(a, b) < 1) continue;
+      out.push({ ...base, kind: 'polyline', points: [a, b], isPolygonal: true, reachShare: REACH_EDGE_SHARE, seed: ((el.seed || 1) + (i + 1) * 7919) >>> 0 });
+    }
+    return out;
+  }
+
+  let loop;
+  if (el.kind === 'circle' || el.kind === 'ellipse') {
+    const rx = el.kind === 'circle' ? el.r : el.rx;
+    const ry = el.kind === 'circle' ? el.r : el.ry;
+    const theta0 = prng.range(0, Math.PI * 2);
+    loop = sampleEllipse(el.cx, el.cy, rx, ry, el.rotation || 0, theta0, theta0 + Math.PI * 2, 96);
+    loop.pop(); // last point repeats the first
+  } else {
+    loop = cleanZeroLengthPoints(el.points);
+    if (loop.length > 2 && Vec2.dist(loop[0], loop[loop.length - 1]) < 1e-3) loop.pop();
+    const k = Math.floor(prng.range(0, loop.length));
+    loop = loop.slice(k).concat(loop.slice(0, k));
+  }
+  if (loop.length < 3) return [{ ...el }];
+
+  // Walk once around, then drop a short gap at the start so the ends can cross
+  const closedLoop = loop.concat([loop[0]]);
+  const totalLen = totalPolylineLength(closedLoop);
+  const gap = totalLen * (0.015 + 0.03 * amount);
+  let acc = 0;
+  let startIdx = 0;
+  while (startIdx < closedLoop.length - 2 && acc + Vec2.dist(closedLoop[startIdx], closedLoop[startIdx + 1]) < gap) {
+    acc += Vec2.dist(closedLoop[startIdx], closedLoop[startIdx + 1]);
+    startIdx++;
+  }
+  const open = closedLoop.slice(startIdx + 1);
+  return [{ ...base, kind: 'polyline', points: open, isPolygonal: false }];
 }
 
 function applyLineBreaks(points, breakAmount, prng) {

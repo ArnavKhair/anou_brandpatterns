@@ -117,39 +117,39 @@
           <!-- Complexity -->
           <div class="control-row">
             <div class="control-label-wrap">
-              <label for="complexity-slider">Complexity</label>
+              <span class="control-label" id="complexity-slider-label">Complexity</span>
               <div class="control-val-lock">
                 <span id="complexity-val" class="slider-val">0.50</span>
-                <button class="lock-btn" data-control="complexity" title="Lock slider value">🔒</button>
+                <button class="lock-btn" data-control="complexity" title="Lock this value">🔒</button>
               </div>
             </div>
-            <input type="range" id="complexity-slider" min="0" max="1" step="0.01" value="0.50">
+            <div id="complexity-slider" class="steps-host"></div>
             <div class="slider-scale"><span>Simple</span><span>Complex</span></div>
           </div>
 
           <!-- Symmetry -->
           <div class="control-row">
             <div class="control-label-wrap">
-              <label for="symmetry-slider">Symmetry</label>
+              <span class="control-label" id="symmetry-slider-label">Symmetry</span>
               <div class="control-val-lock">
                 <span id="symmetry-val" class="slider-val">0.50</span>
-                <button class="lock-btn" data-control="symmetry" title="Lock slider value">🔒</button>
+                <button class="lock-btn" data-control="symmetry" title="Lock this value">🔒</button>
               </div>
             </div>
-            <input type="range" id="symmetry-slider" min="0" max="1" step="0.01" value="0.50">
+            <div id="symmetry-slider" class="steps-host"></div>
             <div class="slider-scale"><span>Asymmetry</span><span>Symmetry</span></div>
           </div>
 
           <!-- Focus -->
           <div class="control-row">
             <div class="control-label-wrap">
-              <label for="focus-slider">Focus</label>
+              <span class="control-label" id="focus-slider-label">Focus</span>
               <div class="control-val-lock">
                 <span id="focus-val" class="slider-val">0.50</span>
-                <button class="lock-btn" data-control="focus" title="Lock slider value">🔒</button>
+                <button class="lock-btn" data-control="focus" title="Lock this value">🔒</button>
               </div>
             </div>
-            <input type="range" id="focus-slider" min="0" max="1" step="0.01" value="0.50">
+            <div id="focus-slider" class="steps-host"></div>
             <div class="slider-scale"><span>Scattered</span><span>Focused</span></div>
           </div>
 
@@ -173,26 +173,26 @@
           <!-- Stroke Weight -->
           <div class="control-row">
             <div class="control-label-wrap">
-              <label for="stroke-weight-slider">Stroke Weight</label>
+              <span class="control-label" id="stroke-weight-slider-label">Stroke Weight</span>
               <div class="control-val-lock">
                 <span id="stroke-weight-val" class="slider-val">1.4px</span>
-                <button class="lock-btn" data-control="strokeWeight" title="Lock slider value">🔒</button>
+                <button class="lock-btn" data-control="strokeWeight" title="Lock this value">🔒</button>
               </div>
             </div>
-            <input type="range" id="stroke-weight-slider" min="0.6" max="6.0" step="0.1" value="1.4">
+            <div id="stroke-weight-slider" class="steps-host"></div>
             <div class="slider-scale"><span>Hairline (0.6px)</span><span>Bold (6.0px)</span></div>
           </div>
 
           <!-- Weight Variation -->
           <div class="control-row">
             <div class="control-label-wrap">
-              <label for="weight-variation-slider">Weight Variation</label>
+              <span class="control-label" id="weight-variation-slider-label">Weight Variation</span>
               <div class="control-val-lock">
                 <span id="weight-variation-val" class="slider-val">0.00</span>
-                <button class="lock-btn" data-control="weightVariation" title="Lock slider value">🔒</button>
+                <button class="lock-btn" data-control="weightVariation" title="Lock this value">🔒</button>
               </div>
             </div>
-            <input type="range" id="weight-variation-slider" min="0" max="1" step="0.01" value="0.00">
+            <div id="weight-variation-slider" class="steps-host"></div>
             <div class="slider-scale"><span>Uniform</span><span>Varied Chunks</span></div>
           </div>
         </div>
@@ -208,40 +208,40 @@
             <!-- Rough to Clean -->
             <div class="control-row">
               <div class="control-label-wrap">
-                <label for="roughness-slider">Roughness</label>
+                <span class="control-label" id="roughness-slider-label">Roughness</span>
                 <div class="control-val-lock">
                   <span id="roughness-val" class="slider-val">0.00</span>
-                  <button class="lock-btn" data-control="roughness" title="Lock slider value">🔒</button>
+                  <button class="lock-btn" data-control="roughness" title="Lock this value">🔒</button>
                 </div>
               </div>
-              <input type="range" id="roughness-slider" min="0" max="1" step="0.01" value="0.00">
+              <div id="roughness-slider" class="steps-host"></div>
               <div class="slider-scale"><span>Clean Vector</span><span>Rough Pencil</span></div>
             </div>
 
             <!-- Line breaks -->
             <div class="control-row">
               <div class="control-label-wrap">
-                <label for="line-breaks-slider">Line Breaks</label>
+                <span class="control-label" id="line-breaks-slider-label">Line Breaks</span>
                 <div class="control-val-lock">
                   <span id="line-breaks-val" class="slider-val">0.00</span>
-                  <button class="lock-btn" data-control="lineBreaks" title="Lock slider value">🔒</button>
+                  <button class="lock-btn" data-control="lineBreaks" title="Lock this value">🔒</button>
                 </div>
               </div>
-              <input type="range" id="line-breaks-slider" min="0" max="1" step="0.01" value="0.00">
+              <div id="line-breaks-slider" class="steps-host"></div>
               <div class="slider-scale"><span>Continuous</span><span>Broken Gaps</span></div>
             </div>
 
-            <!-- Overshoot -->
+            <!-- Reach (stored as overshoot) -->
             <div class="control-row">
               <div class="control-label-wrap">
-                <label for="overshoot-slider">Overshoot</label>
+                <span class="control-label" id="overshoot-slider-label" title="Runs strokes past their ends and grows the outer shape past the edge">Reach</span>
                 <div class="control-val-lock">
                   <span id="overshoot-val" class="slider-val">0.00</span>
-                  <button class="lock-btn" data-control="overshoot" title="Lock slider value">🔒</button>
+                  <button class="lock-btn" data-control="overshoot" title="Lock this value">🔒</button>
                 </div>
               </div>
-              <input type="range" id="overshoot-slider" min="0" max="1" step="0.01" value="0.00">
-              <div class="slider-scale"><span>Exact Ends</span><span>Construction Lines</span></div>
+              <div id="overshoot-slider" class="steps-host"></div>
+              <div class="slider-scale"><span>Exact Ends</span><span>Past the Edge</span></div>
             </div>
           </div>
         </details>

@@ -30,10 +30,11 @@ Seeded procedural geometry, not an image model. Every pattern is a family + seed
 
 ## Capabilities and Constraints
 
-- Seven motif families: rosettes and circle lattices, tangent chains and spirals, lobes and envelopes, field lines, particle bursts, wireframes, orbit systems (Bohr profile is a rare secondary variant with guardrails so it never reads as a literal atom icon).
-- Composition controls (rebuild scene, same seed): Complexity, Symmetry, Focus, Depth/tilt, Annotation artifacts.
-- Finish controls (instant restyle): Rough to Clean, Line breaks, Stroke weight, Weight variation, Overshoot.
-- Locks on Family, Sub-style and Framing keep them fixed across Next; picking a family by hand locks it.
+- Sixteen motif families: rosettes and circle lattices, tangent chains, lobes and envelopes, field lines, particle bursts, wireframes, orbit systems, spirals, nested circles, dipole loops, stripe fields, field plates, bowtie caustics, harmonic roses, stacked ellipses, orbit emblems. Next always draws the single layout; ruled, stacked and mirrored remain only for older saved patterns.
+- Composition controls (rebuild scene, same seed): Complexity, Symmetry, Focus, Annotation artifacts. They respond gradually; the few remaining step changes are marked with ticks on the slider.
+- Finish controls (instant restyle): Rough to Clean, Line breaks, Stroke weight, Weight variation, Reach (stored as `overshoot`).
+- Runs in Figma Design and Figma Slides (patterns insert into the current slide).
+- Web app only: locks on Family, Sub-style and sliders keep them fixed across Next; picking a family by hand locks it.
 - Output: black strokes, round caps, filled dots, six named groups (`structure`, `accent`, `nodes`, `arrows`, `hidden`, `guides`), under ~3000 anchor points.
 - No network access (`allowedDomains: none`); everything runs locally in the plugin.
 - Plugin UI source lives in `figma-plugin/src/` and is built with esbuild to `figma-plugin/dist/`.
@@ -48,7 +49,8 @@ Seeded procedural geometry, not an image model. Every pattern is a family + seed
 ## Evidence on Hand
 
 - `Atom Pattern Generator Prototype Plan.pdf`: the full spec (families, control mapping, taste loop, phases).
-- `src/initial-references.json`: the 25 library references scored against the controls; the reference images themselves are not in the repo.
+- `src/initial-references.js`: the library references scored against the controls; the reference images themselves are not in the repo.
+- `figma-plugin/src/pre-selected/`: reference plates (SVG) the generators were extended to match.
 - The "Anou" Figma Slides deck and "Brand Deliverables" design file (Figma).
 - No user testimonials, usage data or published listing exist; do not invent them.
 

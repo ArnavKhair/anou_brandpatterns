@@ -4,10 +4,12 @@
 
 import { createPRNG } from './src/math.js';
 import { Scene } from './src/scene.js';
-import { GENERATOR_FAMILIES, generateScene, LIVE_CONTROLS, COMPOSITION_CONTROLS } from './src/generators/index.js';
+import { GENERATOR_FAMILIES, generateScene, LIVE_CONTROLS, COMPOSITION_CONTROLS, getLiveControls, getStepPoints, LAYOUTS } from './src/generators/index.js';
 import { runFinishPipeline } from './src/finish-pipeline.js';
 import { writeSVG } from './src/svg-writer.js';
 import { TasteProfileManager } from './src/taste-profile.js';
+import { stepValues } from './src/step-blocks.js';
+import { NATIVE_FOCI } from './src/generators/multi-focus.js';
 
 console.log('🧪 Starting Atom Pattern Generator Test Suite (Phase 1)...\n');
 
@@ -25,9 +27,9 @@ function assert(condition, message) {
   }
 }
 
-// Test 1: All 8 Generators x 10 Seeds
+// Test 1: All 16 Generators x 10 Seeds
 const families = Object.keys(GENERATOR_FAMILIES);
-assert(families.length === 8, 'All 8 motif families are registered');
+assert(families.length === 16, 'All 16 motif families are registered');
 
 const cleanControls = {
   complexity: 0.5,
@@ -75,7 +77,7 @@ for (const fam of families) {
   }
   assert(famValid, `Family [${fam}]: 10 seeds valid, semantic SVG & < 400 anchors`);
 }
-assert(allValid, `All 80 test runs valid (max anchors seen: ${maxAnchorsSeen})`);
+assert(allValid, `All ${families.length * 10} test runs valid (max anchors seen: ${maxAnchorsSeen})`);
 
 // Test 2: Determinism & Semantic Layers
 const seedX = 987654;
@@ -91,11 +93,67 @@ fullScene.addTick(0, 0, 5, 5, { role: 'annotation' });
 fullScene.addStarNode(500, 500, 5, 4, { role: 'node' });
 assert(fullScene.getActiveLayers().length === 5, 'Scene.getActiveLayers() returns 5 active layers for full scene');
 
-// Test 3: Taste Profile clean defaults
+// Test 3: Taste Profile variety
 const manager = new TasteProfileManager();
-const next = manager.generateNext({}, {}, createPRNG(42));
-assert(next.controls.roughness === 0 && next.controls.lineBreaks === 0 && next.controls.overshoot === 0,
-  'TasteProfileManager defaults roughness, lineBreaks, overshoot to 0.0');
+const runs = [];
+const tasteRng = createPRNG(42);
+for (let i = 0; i < 300; i++) runs.push(manager.generateNext({}, {}, tasteRng));
+const CLEAN_MOODS = ['Stark Minimal', 'Swiss Architectural', 'Luminous Optical', 'Scientific Plate'];
+assert(runs.filter(r => CLEAN_MOODS.includes(r.mood)).every(r =>
+  r.controls.roughness === 0 && r.controls.lineBreaks === 0 && r.controls.overshoot === 0 && r.controls.weightVariation === 0),
+  'Clean moods keep roughness, line breaks, Reach and weight variation at 0');
+const wildShare = runs.filter(r => r.isWildcard).length / runs.length;
+assert(wildShare > 0.1 && wildShare < 0.3, `Wildcards come up about 1 in 5 Nexts (${(wildShare * 100).toFixed(0)}%)`);
+const wildGaps = new Set();
+let lastWild = -1;
+runs.forEach((r, i) => { if (r.isWildcard) { if (lastWild >= 0) wildGaps.add(i - lastWild); lastWild = i; } });
+assert(wildGaps.size > 3, 'Wildcards are random, not every 5th Next');
+const wild = runs.filter(r => r.isWildcard);
+assert(wild.some(r => r.controls.complexity < 0.1) && wild.some(r => r.controls.complexity > 0.9),
+  'Wildcards reach the extremes of the sliders');
+assert(wild.some(r => r.controls.overshoot > 0), 'Wildcards pick up Reach');
+let moodRepeat = false;
+const nonWild = runs.filter(r => !r.isWildcard);
+for (let i = 1; i < nonWild.length; i++) if (nonWild[i].mood === nonWild[i - 1].mood) moodRepeat = true;
+assert(!moodRepeat, 'The same mood never comes up twice in a row');
+let cooldownOk = true;
+for (let i = 4; i < runs.length; i++) {
+  const win = runs.slice(i - 4, i + 1).map(r => r.family);
+  if (win.some(f => win.filter(g => g === f).length > 2)) cooldownOk = false;
+}
+assert(cooldownOk, 'No family appears more than twice in any 5 Nexts');
+assert(new Set(runs.map(r => r.family)).size === families.length, 'Every family comes up over 300 Nexts');
+{
+  const picked = new Set(runs.map(r => r.controls.layout));
+  assert(picked.size === 1 && picked.has('single'),
+    'Next picks only the Single layout: never Ruled, Stacked or Mirrored');
+  assert(runs.every(r => r.controls.annotations === false),
+    'Next never turns annotations on by itself');
+}
+{
+  // Regression: no straight centre rule or crosshair across the canvas when annotations are off
+  const tp = new TasteProfileManager('test_axis', { load: () => null, save: () => {} });
+  const prng = createPRNG(2468);
+  let current = {};
+  let offenders = [];
+  for (let i = 0; i < 400; i++) {
+    const d = tp.generateNext({}, current, prng);
+    current = d;
+    const scene = generateScene(d.family, createPRNG(d.seed), d.controls);
+    const finished = runFinishPipeline(scene, d.controls);
+    for (const p of finished.paths) {
+      const pts = p.points || [];
+      if (pts.length < 2) continue;
+      const a = pts[0], b = pts[pts.length - 1];
+      const straight = pts.every(q => Math.abs(q.y - a.y) < 1) || pts.every(q => Math.abs(q.x - a.x) < 1);
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const horiz = Math.abs(a.y - b.y) < 1 && Math.abs(a.y - 500) < 12;
+      const vert = Math.abs(a.x - b.x) < 1 && Math.abs(a.x - 500) < 12;
+      if (straight && len >= 700 && (horiz || vert)) { offenders.push(`${d.family}/${d.controls.subMode}`); break; }
+    }
+  }
+  assert(offenders.length === 0, `No canvas-wide centre rule without annotations (${offenders.length} found${offenders.length ? ': ' + [...new Set(offenders)].slice(0, 6).join(', ') : ''})`);
+}
 
 // Test 4: Every pattern is centered in the 1000x1000 canvas
 let allCentered = true;
@@ -138,5 +196,139 @@ for (const fam of families) {
   }
 }
 assert(liveTableOk, 'LIVE_CONTROLS lists exactly the composition controls that change each sub-style');
+
+// Test 6: Reach (overshoot) visibly changes every sub-style
+let reachOk = true;
+for (const fam of families) {
+  const subs = GENERATOR_FAMILIES[fam].subModes.map(s => s.id);
+  for (const subMode of (subs.length ? subs : [null])) {
+    const changes = [11, 222, 3333].every(seed =>
+      renderSVG(fam, seed, { ...cleanControls, subMode, overshoot: 0 }) !==
+      renderSVG(fam, seed, { ...cleanControls, subMode, overshoot: 1 }));
+    if (!changes) { reachOk = false; console.error(`Reach changes nothing on ${fam}/${subMode}`); }
+  }
+}
+assert(reachOk, 'Reach changes every family and sub-style');
+
+// Test 7: Sliders respond smoothly (no jumps except at declared STEP_POINTS)
+// Measures total ink length (opacity-weighted) per 0.01 of slider travel.
+function inkLength(scene) {
+  let L = 0;
+  for (const p of scene.paths) {
+    const w = p.opacity ?? 1;
+    if (p.kind === 'circle') L += w * 2 * Math.PI * p.r;
+    else if (p.kind === 'ellipse') L += w * Math.PI * (3 * (p.rx + p.ry) - Math.sqrt((3 * p.rx + p.ry) * (p.rx + 3 * p.ry)));
+    else if (p.kind === 'arc') L += w * Math.abs(p.endAngle - p.startAngle) * (p.rx + p.ry) / 2;
+    else if (p.points) for (let i = 1; i < p.points.length; i++) L += w * Math.hypot(p.points[i].x - p.points[i - 1].x, p.points[i].y - p.points[i - 1].y);
+  }
+  for (const d of scene.dots) L += 2 * Math.PI * d.r;
+  for (const st of scene.stars) L += 4 * st.size;
+  return L;
+}
+// Integrated field lines (RK4) stay sensitive: a single line can flip between ending on a pole
+// and escaping, so they are left out of this check. Bipolar circles are clipped to a disk:
+// a circle just starting to cross the edge loses a slice that grows like a square root.
+const SMOOTHNESS_EXEMPT = new Set(['field_lines/multipole_rk4', 'field_plates/bipolar']);
+const MAX_JUMP = 0.06;
+let smoothOk = true;
+for (const fam of families) {
+  const subs = GENERATOR_FAMILIES[fam].subModes.map(s => s.id);
+  for (const subMode of (subs.length ? subs : [null])) {
+    const key = subMode ? `${fam}/${subMode}` : fam;
+    if (SMOOTHNESS_EXEMPT.has(key)) continue;
+    for (const ctrl of ['complexity', 'symmetry', 'focus']) {
+      if (!getLiveControls(fam, subMode).includes(ctrl)) continue;
+      const steps = (getStepPoints(fam, subMode)[ctrl] || []).map(p => p.at);
+      for (const seed of [11, 222]) {
+        let prev = null;
+        for (let i = 0; i <= 100; i++) {
+          const v = i / 100;
+          const L = inkLength(generateScene(fam, createPRNG(seed), { ...cleanControls, subMode, [ctrl]: v }));
+          if (prev !== null && !steps.some(at => Math.abs(at - v) < 0.015)) {
+            const jump = Math.abs(L - prev) / Math.max(L, prev);
+            if (jump > MAX_JUMP) {
+              smoothOk = false;
+              console.error(`Jump of ${(jump * 100).toFixed(1)}% on ${key} ${ctrl} at ${v.toFixed(2)} (seed ${seed})`);
+            }
+          }
+          prev = L;
+        }
+      }
+    }
+  }
+}
+assert(smoothOk, `Every slider changes its pattern gradually (< ${MAX_JUMP * 100}% per 1% of travel, outside STEP_POINTS)`);
+
+// Test 8: Layouts are valid and stay centered
+let layoutsOk = true;
+for (const fam of families) {
+  const subMode = GENERATOR_FAMILIES[fam].subModes[0]?.id || null;
+  for (const { id } of LAYOUTS) {
+    const sc = generateScene(fam, createPRNG(77), { ...cleanControls, subMode, layout: id });
+    const cb = sc.coreBounds;
+    const ok = sc.paths.length > 0 && Math.abs((cb.minX + cb.maxX) / 2 - 500) < 0.5 && Math.abs((cb.minY + cb.maxY) / 2 - 500) < 0.5;
+    if (!ok) { layoutsOk = false; console.error(`Layout ${id} broken on ${fam}`); }
+  }
+}
+assert(layoutsOk, 'Every layout works on every family and stays centered');
+
+// Test 9: Focal points (1–4)
+const subModesOf = (fam) => { const subs = GENERATOR_FAMILIES[fam].subModes.map(s => s.id); return subs.length ? subs : [null]; };
+let fociDefaultOk = true;
+let fociRenderOk = true;
+let fociFigureOk = true;
+let nativeOk = true;
+for (const fam of families) {
+  for (const subMode of subModesOf(fam)) {
+    for (const seed of [11, 222, 3333]) {
+      const base = { ...cleanControls, subMode };
+      // 1 focal point (or none set) is exactly the pattern as it was before focal points existed
+      if (renderSVG(fam, seed, base) !== renderSVG(fam, seed, { ...base, foci: 1 })) {
+        fociDefaultOk = false;
+        console.error(`foci: 1 changes ${fam}/${subMode} seed ${seed}`);
+      }
+      const one = generateScene(fam, createPRNG(seed), base);
+      const native = Boolean(NATIVE_FOCI[subMode ? `${fam}/${subMode}` : fam]);
+      for (const foci of [2, 3, 4]) {
+        const t0 = Date.now();
+        const sc = generateScene(fam, createPRNG(seed), { ...base, foci });
+        const ms = Date.now() - t0;
+        const cb = sc.coreBounds;
+        const svg = renderSVG(fam, seed, { ...base, foci });
+        const centered = Math.abs((cb.minX + cb.maxX) / 2 - 500) < 0.5 && Math.abs((cb.minY + cb.maxY) / 2 - 500) < 0.5;
+        // Native figures draw one structure with a node per focus; the generic route adds figures
+        const grew = native ? sc.dots.length >= foci : sc.paths.length > one.paths.length;
+        if (!grew || !centered || svg.includes('NaN') || ms > 400) {
+          fociRenderOk = false;
+          console.error(`foci ${foci} broken on ${fam}/${subMode} seed ${seed} (${ms}ms)`);
+        }
+        nativeOk = nativeOk && (!native || sc.paths.every((p) => p.kind !== 'polyline' || p.points.length <= 4000));
+        if (native) continue;
+        // The first figure is the same at every count: same elements, only uniformly scaled
+        const ratios = [];
+        for (let i = 0; i < one.paths.length; i++) {
+          const a = one.paths[i], b = sc.paths[i];
+          if (!b || a.kind !== b.kind || a.role !== b.role) { ratios.push(NaN); break; }
+          if (a.kind === 'circle') ratios.push(b.r / a.r);
+          else if (a.kind === 'ellipse' || a.kind === 'arc') ratios.push(b.rx / a.rx);
+        }
+        if (ratios.some(r => !Number.isFinite(r) || Math.abs(r - ratios[0]) > 1e-6)) {
+          fociFigureOk = false;
+          console.error(`foci ${foci} changes the first figure of ${fam}/${subMode} seed ${seed}`);
+        }
+      }
+    }
+  }
+}
+assert(fociDefaultOk, 'One focal point leaves every pattern byte-identical');
+assert(fociRenderOk, '2–4 focal points render on every family/sub-style, centered, with connectors');
+assert(fociFigureOk, 'On the generic route, changing the focal-point count never changes the first figure');
+assert(nativeOk && Object.keys(NATIVE_FOCI).length === 8, 'Native multi-focus sub-styles (Phase 1) draw one bounded structure');
+assert(JSON.stringify(stepValues('foci')) === '[1,2,3,4]', 'Focal points control has blocks 1–4');
+
+const fociProfile = new TasteProfileManager('test_foci', { load: () => null, save: () => {} });
+const keep = fociProfile.generateNext({}, { family: 'rosettes', seed: 1, controls: { foci: 3 } }, createPRNG(5));
+const fresh = fociProfile.generateNext({}, {}, createPRNG(6));
+assert(keep.controls.foci === 3 && fresh.controls.foci === 1, 'Next keeps the focal-point count and starts at 1');
 
 console.log(`\n${passedTests}/${totalTests} tests passed.`);

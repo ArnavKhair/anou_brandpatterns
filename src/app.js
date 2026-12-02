@@ -3,7 +3,8 @@
  */
 
 import { createPRNG } from './math.js';
-import { GENERATOR_FAMILIES, generateScene, getDefaultSubMode, normalizeSubMode } from './generators/index.js';
+import { GENERATOR_FAMILIES, generateScene, getDefaultSubMode, getStepPoints, normalizeSubMode } from './generators/index.js';
+import { createStepBlocks, snapControlsToSteps, STEP_COUNT } from './step-blocks.js';
 import { runFinishPipeline } from './finish-pipeline.js';
 import { writeSVG } from './svg-writer.js';
 import { TasteProfileManager } from './taste-profile.js';
@@ -77,23 +78,15 @@ export class App {
       anchorCountBadge: document.getElementById('anchor-count-badge'),
       renderTimeBadge: document.getElementById('render-time-badge'),
 
-      complexitySlider: document.getElementById('complexity-slider'),
       complexityVal: document.getElementById('complexity-val'),
-      symmetrySlider: document.getElementById('symmetry-slider'),
       symmetryVal: document.getElementById('symmetry-val'),
-      focusSlider: document.getElementById('focus-slider'),
       focusVal: document.getElementById('focus-val'),
       annotationsCheck: document.getElementById('annotations-check'),
 
-      roughnessSlider: document.getElementById('roughness-slider'),
       roughnessVal: document.getElementById('roughness-val'),
-      lineBreaksSlider: document.getElementById('line-breaks-slider'),
       lineBreaksVal: document.getElementById('line-breaks-val'),
-      strokeWeightSlider: document.getElementById('stroke-weight-slider'),
       strokeWeightVal: document.getElementById('stroke-weight-val'),
-      weightVariationSlider: document.getElementById('weight-variation-slider'),
       weightVariationVal: document.getElementById('weight-variation-val'),
-      overshootSlider: document.getElementById('overshoot-slider'),
       overshootVal: document.getElementById('overshoot-val'),
 
       lockButtons: document.querySelectorAll('.lock-btn'),
@@ -174,48 +167,47 @@ export class App {
       });
     });
 
-    // Composition sliders (rebuild scene)
-    const compSliders = [
-      { el: this.dom.complexitySlider, valEl: this.dom.complexityVal, key: 'complexity' },
-      { el: this.dom.symmetrySlider, valEl: this.dom.symmetryVal, key: 'symmetry' },
-      { el: this.dom.focusSlider, valEl: this.dom.focusVal, key: 'focus' }
+    // Block controls (src/step-blocks.js): composition rebuilds the scene, finish restyles it
+    const blockControls = [
+      { id: 'complexity-slider', valEl: this.dom.complexityVal, key: 'complexity', label: 'Complexity', rebuild: true },
+      { id: 'symmetry-slider', valEl: this.dom.symmetryVal, key: 'symmetry', label: 'Symmetry', rebuild: true },
+      { id: 'focus-slider', valEl: this.dom.focusVal, key: 'focus', label: 'Focus', rebuild: true },
+      { id: 'roughness-slider', valEl: this.dom.roughnessVal, key: 'roughness', label: 'Roughness' },
+      { id: 'line-breaks-slider', valEl: this.dom.lineBreaksVal, key: 'lineBreaks', label: 'Line Breaks' },
+      { id: 'stroke-weight-slider', valEl: this.dom.strokeWeightVal, key: 'strokeWeight', label: 'Stroke Weight', unit: 'px' },
+      { id: 'weight-variation-slider', valEl: this.dom.weightVariationVal, key: 'weightVariation', label: 'Weight Variation' },
+      {
+        id: 'overshoot-slider', valEl: this.dom.overshootVal, key: 'overshoot', label: 'Reach',
+        hint: 'Runs strokes past their ends and grows the outer shape past the edge'
+      }
     ];
-    compSliders.forEach(({ el, valEl, key }) => {
-      el.addEventListener('input', () => {
-        const v = parseFloat(el.value);
-        valEl.textContent = v.toFixed(2);
-        this.currentDesign.controls[key] = v;
-        this.rebuildScene({ skipKnockout: true });
-      });
-      el.addEventListener('change', () => {
-        this.scheduleKnockoutFlush();
-      });
-    });
+    this.blocks = {};
+    for (const { id, valEl, key, label, rebuild, unit, hint } of blockControls) {
+      this.blocks[key] = {
+        valEl,
+        ctl: createStepBlocks(document.getElementById(id), {
+          key,
+          label,
+          labelledBy: `${id}-label`,
+          hint,
+          format: (i, v) => (unit ? `${v}${unit}` : `${i + 1} / ${STEP_COUNT}`),
+          onChange: (value, { final, changed, text }) => {
+            if (changed) {
+              valEl.textContent = text;
+              this.currentDesign.controls[key] = value;
+              if (rebuild) this.rebuildScene({ skipKnockout: true });
+              else this.renderFinishPipeline(performance.now(), { skipKnockout: true });
+            }
+            if (final) this.flushKnockout();
+            else this.scheduleKnockoutFlush();
+          }
+        })
+      };
+    }
 
     this.dom.annotationsCheck.addEventListener('change', () => {
       this.currentDesign.controls.annotations = this.dom.annotationsCheck.checked;
       this.rebuildScene();
-    });
-
-    // Finish sliders: 60fps style-only on input, knockout on pointerup/change/60ms debounce
-    const finishSliders = [
-      { el: this.dom.roughnessSlider, valEl: this.dom.roughnessVal, key: 'roughness', fmt: v => v.toFixed(2) },
-      { el: this.dom.lineBreaksSlider, valEl: this.dom.lineBreaksVal, key: 'lineBreaks', fmt: v => v.toFixed(2) },
-      { el: this.dom.strokeWeightSlider, valEl: this.dom.strokeWeightVal, key: 'strokeWeight', fmt: v => `${v.toFixed(1)}px` },
-      { el: this.dom.weightVariationSlider, valEl: this.dom.weightVariationVal, key: 'weightVariation', fmt: v => v.toFixed(2) },
-      { el: this.dom.overshootSlider, valEl: this.dom.overshootVal, key: 'overshoot', fmt: v => v.toFixed(2) }
-    ];
-
-    finishSliders.forEach(({ el, valEl, key, fmt }) => {
-      el.addEventListener('input', () => {
-        const v = parseFloat(el.value);
-        valEl.textContent = fmt(v);
-        this.currentDesign.controls[key] = v;
-        this.renderFinishPipeline(performance.now(), { skipKnockout: true });
-        this.scheduleKnockoutFlush();
-      });
-      el.addEventListener('pointerup', () => this.flushKnockout());
-      el.addEventListener('change', () => this.flushKnockout());
     });
 
     // Profile drawer
@@ -371,7 +363,8 @@ export class App {
     const newDesign = {
       family: nextResult.family,
       seed: nextResult.seed,
-      controls: nextResult.controls,
+      // Next always lands on a block step
+      controls: snapControlsToSteps({ ...nextResult.controls }),
       mood: nextResult.mood,
       isWildcard: nextResult.isWildcard
     };
@@ -432,25 +425,12 @@ export class App {
     this.dom.familySelect.value = this.currentDesign.family;
     this.syncSubModePills();
 
-    this.dom.complexitySlider.value = c.complexity;
-    this.dom.complexityVal.textContent = c.complexity.toFixed(2);
-    this.dom.symmetrySlider.value = c.symmetry;
-    this.dom.symmetryVal.textContent = c.symmetry.toFixed(2);
-    this.dom.focusSlider.value = c.focus;
-    this.dom.focusVal.textContent = c.focus.toFixed(2);
-
+    const defaults = { strokeWeight: 1.4 };
+    for (const [key, { ctl, valEl }] of Object.entries(this.blocks)) {
+      valEl.textContent = ctl.setValue(c[key] ?? defaults[key] ?? 0);
+      ctl.setSwitches(getStepPoints(this.currentDesign.family, c.subMode)[key] || []);
+    }
     this.dom.annotationsCheck.checked = !!c.annotations;
-
-    this.dom.roughnessSlider.value = c.roughness ?? 0;
-    this.dom.roughnessVal.textContent = (c.roughness ?? 0).toFixed(2);
-    this.dom.lineBreaksSlider.value = c.lineBreaks ?? 0;
-    this.dom.lineBreaksVal.textContent = (c.lineBreaks ?? 0).toFixed(2);
-    this.dom.strokeWeightSlider.value = c.strokeWeight ?? 1.4;
-    this.dom.strokeWeightVal.textContent = `${(c.strokeWeight ?? 1.4).toFixed(1)}px`;
-    this.dom.weightVariationSlider.value = c.weightVariation ?? 0;
-    this.dom.weightVariationVal.textContent = (c.weightVariation ?? 0).toFixed(2);
-    this.dom.overshootSlider.value = c.overshoot ?? 0;
-    this.dom.overshootVal.textContent = (c.overshoot ?? 0).toFixed(2);
 
     this.dom.seedBadge.textContent = `#${this.currentDesign.seed}`;
     this.dom.moodBadge.textContent = this.currentDesign.mood || 'Custom';
@@ -612,7 +592,8 @@ export class App {
             lineBreaks: fav.lineBreaks ?? 0,
             strokeWeight: fav.strokeWeight ?? 1.4,
             weightVariation: fav.weightVariation ?? 0,
-            overshoot: fav.overshoot ?? 0
+            overshoot: fav.overshoot ?? 0,
+            layout: fav.layout || 'single'
           },
           isWildcard: false
         };
