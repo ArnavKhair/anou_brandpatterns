@@ -11,6 +11,7 @@
  */
 
 import { Scene } from '../scene.js';
+import { drawPose } from './pose.js';
 import { smoothstep, lerp, clamp01, nestedScales, predraw } from './smooth.js';
 
 export function normalizeHarmonicRoseSubMode(subMode) {
@@ -42,14 +43,20 @@ export function generateHarmonicRose(prng, controls = {}) {
     // Small m gives a boxy D, large m a pointed petal (Focus)
     const A = 250;
     const m = lerp(0.2, 1.1, focus);
-    const betaOuter = prng.range(1.4, 1.52);
-    const betaInner = prng.range(0.45, 0.6);
+    // By seed: two lobes (usually), three or four; how wide they open; the pose
+    const lobes = prng.choice([2, 2, 2, 3, 4]);
+    const open = Math.min(1, 2.05 / lobes);
+    const betaOuter = prng.range(1.0, 1.52) * open;
+    const betaInner = prng.range(0.35, 0.65) * open;
+    const pose = drawPose(prng);
     const lopsided = 1 - asym * prng.range(0.2, 0.35);
     const lean = prng.range(-1, 1) * asym * 0.18;
     const layers = nestedScales(2 + complexity * 3);
     const steps = 44;
 
-    for (const side of [1, -1]) {
+    for (let lobe = 0; lobe < lobes; lobe++) {
+      const side = lobe % 2 === 0 ? 1 : -1;
+      const dir = pose + (lobe / lobes) * Math.PI * 2 + lean * side;
       const sideScale = side === 1 ? 1 : lopsided;
       layers.forEach((s, l) => {
         // Outer layers are wide and long; inner ones narrow toward a thin petal
@@ -59,7 +66,7 @@ export function generateHarmonicRose(prng, controls = {}) {
         for (let i = 0; i <= steps; i++) {
           const th = -beta + (i / steps) * 2 * beta;
           const r = len * Math.pow(Math.max(0, Math.cos((th * Math.PI) / (2 * beta))), m);
-          const ang = th + (side === 1 ? 0 : Math.PI) + lean * side;
+          const ang = th + dir;
           const x = r * Math.cos(ang), y = r * Math.sin(ang);
           pts.push({ x, y });
           bump(b, x, y);
@@ -74,8 +81,8 @@ export function generateHarmonicRose(prng, controls = {}) {
           opacity: s < 0.2 ? clamp01(s / 0.2) : null
         });
       });
-      const tipX = side * A * sideScale * 1.1;
-      const tipY = Math.sin(lean * side) * tipX;
+      const tipX = Math.cos(dir) * A * sideScale * 1.1;
+      const tipY = Math.sin(dir) * A * sideScale * 1.1;
       scene.addDot(tipX, tipY, 4.5, { filled: true, role: 'node' });
       bump(b, tipX, tipY);
     }

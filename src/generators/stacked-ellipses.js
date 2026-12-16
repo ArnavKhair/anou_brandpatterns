@@ -12,6 +12,7 @@
  */
 
 import { Scene } from '../scene.js';
+import { drawPose, rotateScene } from './pose.js';
 import { smoothstep, lerp, clamp01, predraw } from './smooth.js';
 
 export function normalizeStackedSubMode(subMode) {
@@ -34,12 +35,16 @@ export function generateStackedEllipses(prng, controls = {}) {
   const asym = 1 - smoothstep(0.45, 0.9, symmetry);
   const tiltDir = prng.boolean(0.5) ? 1 : -1;
   const jitters = predraw(prng, 12, (p) => p.range(-1, 1));
-  const topH = prng.range(0.7, 0.8);
+  // By seed: tallest ellipse, how the heights fall off, how wide the flat ones run, and the pose
+  const topH = prng.range(0.5, 0.88);
+  const decayVar = prng.range(0.7, 1.35);
+  const flare = prng.boolean(0.4) ? 1 : prng.range(0.6, 1.14);
+  const pose = drawPose(prng, { upright: 0.5, side: 0.3, flip: true });
 
   scene.addCircle(0, 0, R, { role: 'accent', zPriority: 8, allowOvershoot: true, outer: true });
 
   const n = 3 + complexity * 5;
-  const decay = lerp(0.9, 2.2, focus);
+  const decay = lerp(0.9, 2.2, focus) * decayVar;
   const sides = mode === 'crown' ? [1, -1] : [1];
 
   for (const side of sides) {
@@ -54,8 +59,8 @@ export function generateStackedEllipses(prng, controls = {}) {
       const fadeSmall = smoothstep(0.004, 0.06, h);
       if (fadeSmall <= 0.01) continue;
       const ry = R * (mode === 'crown' ? h * 0.92 : h);
-      // Every ellipse spans the full diameter, as in the reference plate
-      const rx = R;
+      // Ellipses span the full diameter, as in the reference plate, or narrow / flare as they flatten
+      const rx = R * lerp(1, flare, l / n);
       // Low symmetry tilts each ellipse about the tangent point, more for the flatter ones
       const rot = tiltDir * asym * (0.03 + 0.12 * (l / n)) * (1 + 0.3 * jitters[l]) * side;
       const cx = side * Math.sin(rot) * ry;
@@ -78,7 +83,8 @@ export function generateStackedEllipses(prng, controls = {}) {
     }
   }
 
-  const spill = R * 1.02;
+  const spill = R * Math.max(1.02, flare);
   scene.setBounds({ minX: -spill, minY: -R, maxX: spill, maxY: R });
+  rotateScene(scene, pose);
   return scene;
 }

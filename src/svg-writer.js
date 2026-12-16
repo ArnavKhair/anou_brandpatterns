@@ -86,13 +86,13 @@ export function writeSVG(rendered, options = {}) {
     if (dot.isGlow) {
       groups[groupName].push(`<circle cx="${x}" cy="${y}" r="${r}" fill="${fillColor}" stroke="none" />`);
       groups[groupName].push(
-        `<circle cx="${x}" cy="${y}" r="${(dot.r * 1.8).toFixed(2)}" fill="none" stroke="${strokeColor}" stroke-width="0.80" opacity="0.60"${veAttr} />`
+        `<circle cx="${x}" cy="${y}" r="${(dot.r * 1.8).toFixed(2)}" fill="none" stroke="${strokeColor}" stroke-width="${(dot.strokeWidth ?? 0.8).toFixed(2)}" opacity="0.60"${veAttr} />`
       );
     } else if (dot.filled) {
       groups[groupName].push(`<circle cx="${x}" cy="${y}" r="${r}" fill="${fillColor}" stroke="none" />`);
     } else {
       groups[groupName].push(
-        `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="1.20"${veAttr} />`
+        `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="${(dot.strokeWidth ?? 1.2).toFixed(2)}"${veAttr} />`
       );
     }
   }
@@ -136,7 +136,7 @@ export function writeSVG(rendered, options = {}) {
       );
     } else {
       groups[groupName].push(
-        `<polyline points="${w1x},${w1y} ${tx},${ty} ${w2x},${w2y}" stroke="${strokeColor}" stroke-width="1.40" fill="none" stroke-linecap="round" stroke-linejoin="round"${veAttr} />`
+        `<polyline points="${w1x},${w1y} ${tx},${ty} ${w2x},${w2y}" stroke="${strokeColor}" stroke-width="${(arr.strokeWidth ?? 1.4).toFixed(2)}" fill="none" stroke-linecap="round" stroke-linejoin="round"${veAttr} />`
       );
     }
   }

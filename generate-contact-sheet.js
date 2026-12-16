@@ -1,6 +1,6 @@
 /**
- * Generate Contact Sheet (v2 Review Material)
- * 6 distinct control presets for each of the 8 motif families (48 cards).
+ * Generate Contact Sheet (review material)
+ * 6 control presets for every sub-style of every motif family.
  */
 
 import { createPRNG } from './src/math.js';
@@ -25,7 +25,7 @@ const PRESETS = [
     controls: {
       complexity: 0.55, symmetry: 0.94, focus: 0.72,
       annotations: true,
-      roughness: 0.02, lineBreaks: 0.0, strokeWeight: 1.3, weightVariation: 0.04, overshoot: 0.22
+      roughness: 0.0, lineBreaks: 0.0, strokeWeight: 1.3, weightVariation: 0.0, overshoot: 0.22
     }
   },
   {
@@ -34,7 +34,7 @@ const PRESETS = [
     controls: {
       complexity: 0.86, symmetry: 0.82, focus: 0.75,
       annotations: false,
-      roughness: 0.02, lineBreaks: 0.0, strokeWeight: 0.75, weightVariation: 0.28, overshoot: 0.0
+      roughness: 0.0, lineBreaks: 0.0, strokeWeight: 0.75, weightVariation: 0.0, overshoot: 0.0
     }
   },
   {
@@ -43,7 +43,7 @@ const PRESETS = [
     controls: {
       complexity: 0.65, symmetry: 0.30, focus: 0.55,
       annotations: true,
-      roughness: 0.04, lineBreaks: 0.04, strokeWeight: 1.5, weightVariation: 0.14, overshoot: 0.10
+      roughness: 0.0, lineBreaks: 0.0, strokeWeight: 1.5, weightVariation: 0.0, overshoot: 0.10
     }
   },
   {
@@ -61,16 +61,19 @@ const PRESETS = [
     controls: {
       complexity: 0.74, symmetry: 0.45, focus: 0.50,
       annotations: false,
-      roughness: 0.03, lineBreaks: 0.0, strokeWeight: 1.7, weightVariation: 0.12, overshoot: 0.05
+      roughness: 0.0, lineBreaks: 0.0, strokeWeight: 1.7, weightVariation: 0.0, overshoot: 0.05
     }
   }
 ];
+
+const ROWS = Object.entries(GENERATOR_FAMILIES).flatMap(([famId, famObj]) =>
+  (famObj.subModes.length ? famObj.subModes : [null]).map((sub) => ({ famId, famObj, sub })));
 
 let html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Atom Pattern Generator - Contact Sheet (v2 Review)</title>
+  <title>Atom Pattern Generator - Contact Sheet</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -140,24 +143,26 @@ let html = `<!DOCTYPE html>
   </style>
 </head>
 <body>
-  <h1>Atom Pattern Generator — v2 Contact Sheet</h1>
-  <p class="sub">6 distinct control presets across all 8 procedural motif families (48 patterns).</p>
+  <h1>Atom Pattern Generator — Contact Sheet</h1>
+  <p class="sub">6 control presets for each of the ${ROWS.length} sub-styles in ${Object.keys(GENERATOR_FAMILIES).length} motif families (${ROWS.length * PRESETS.length} patterns).</p>
 `;
 
-for (const [famId, famObj] of Object.entries(GENERATOR_FAMILIES)) {
+for (const { famId, famObj, sub } of ROWS) {
   html += `  <div class="family-block">
     <div class="family-title">
-      <span>${famObj.name}</span>
-      <span class="family-badge">${famObj.defaultRefs} library references</span>
+      <span>${famObj.name}${sub ? ` · ${sub.label}` : ''}</span>
     </div>
     <div class="grid">
 `;
 
   for (const preset of PRESETS) {
     const prng = createPRNG(preset.seed + famId.length * 100);
-    const scene = generateScene(famId, prng, preset.controls);
-    const rendered = runFinishPipeline(scene, preset.controls);
-    const svgStr = writeSVG(rendered, { strokeColor: '#E6EDF3', fillColor: '#E6EDF3' });
+    const controls = { ...preset.controls, subMode: sub ? sub.id : null };
+    const scene = generateScene(famId, prng, controls);
+    const rendered = runFinishPipeline(scene, controls);
+    // Whole-pixel coordinates are plenty at thumbnail size and keep the file small
+    const svgStr = writeSVG(rendered, { strokeColor: '#E6EDF3', fillColor: '#E6EDF3' })
+      .replace(/ d="[^"]+"/g, (d) => d.replace(/-?\d+\.\d+/g, (n) => String(Math.round(n))));
     const layers = scene.getActiveLayers().length;
 
     html += `      <div class="card">

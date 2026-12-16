@@ -9,6 +9,7 @@ import { runFinishPipeline } from './src/finish-pipeline.js';
 import { writeSVG } from './src/svg-writer.js';
 import { TasteProfileManager } from './src/taste-profile.js';
 import { stepValues } from './src/step-blocks.js';
+import { inkMap, inkSimilarity } from './src/ink-map.js';
 import { NATIVE_FOCI } from './src/generators/multi-focus.js';
 
 console.log('🧪 Starting Atom Pattern Generator Test Suite (Phase 1)...\n');
@@ -330,5 +331,62 @@ const fociProfile = new TasteProfileManager('test_foci', { load: () => null, sav
 const keep = fociProfile.generateNext({}, { family: 'rosettes', seed: 1, controls: { foci: 3 } }, createPRNG(5));
 const fresh = fociProfile.generateNext({}, {}, createPRNG(6));
 assert(keep.controls.foci === 3 && fresh.controls.foci === 1, 'Next keeps the focal-point count and starts at 1');
+
+// Test 10: Stroke weight reaches every line, and accents stay the heaviest
+let weightOk = true;
+let accentOk = true;
+let varietyOk = true;
+// A disc evenly filled with lines stays alike on a coarse ink map however the lines run
+const SIMILARITY_CEILING = { default: 0.91, 'stripe_fields/hatch_disc': 0.94 };
+for (const fam of families) {
+  for (const subMode of subModesOf(fam)) {
+    const key = subMode ? `${fam}/${subMode}` : fam;
+    const base = { ...cleanControls, subMode };
+    const scene = generateScene(fam, createPRNG(11), base);
+    const ink = (strokeWeight) => inkMap(scene, { strokeWeight }).cells.reduce((a, b) => a + b, 0);
+    const response = ink(3) / ink(0.7);
+    if (response < 2.5) { weightOk = false; console.error(`Stroke weight barely changes ${key} (${response.toFixed(2)}x)`); }
+
+    for (const strokeWeight of stepValues('strokeWeight')) {
+      const plain = scene.paths.filter((p) => p.strokeWidthOverride === null && p.visibility !== 'back');
+      const { paths } = runFinishPipeline({ ...scene, paths: plain, exclusionHalos: [] }, { ...base, strokeWeight }, { skipKnockout: true });
+      const widths = (role) => paths.filter((p) => p.role === role && !p.dashArray).map((p) => p.strokeWidth);
+      if (widths('accent').length && widths('primary').length && Math.min(...widths('accent')) <= Math.max(...widths('primary'))) {
+        accentOk = false;
+        console.error(`Accent no heavier than primary on ${key} at ${strokeWeight}px`);
+      }
+    }
+
+    const maps = Array.from({ length: 12 }, (_, k) => inkMap(generateScene(fam, createPRNG(5000 + k * 7919), base), base).cells);
+    let sum = 0, n = 0;
+    for (let i = 0; i < maps.length; i++) for (let j = i + 1; j < maps.length; j++) { sum += inkSimilarity(maps[i], maps[j]); n++; }
+    if (sum / n > (SIMILARITY_CEILING[key] ?? SIMILARITY_CEILING.default)) {
+      varietyOk = false;
+      console.error(`Seeds look alike on ${key} (${(sum / n).toFixed(2)})`);
+    }
+  }
+}
+assert(weightOk, 'Stroke weight changes every sub-style (at least 2.5x ink from 0.7 to 3px)');
+assert(accentOk, 'Accents are heavier than primary lines at every stroke weight');
+assert(varietyOk, 'Different seeds give visibly different patterns on every sub-style');
+
+// Test 11: Saves teach Next the sub-style and the finish
+{
+  const share = (m) => {
+    const rng = createPRNG(9);
+    const picks = Array.from({ length: 600 }, () => m.generateNext({}, {}, rng));
+    const count = (s) => picks.filter((p) => p.family === 'wireframes' && p.controls.subMode === s);
+    return { torus: count('torus').length, sphere: count('sphere').length, rough: count('torus').filter((p) => p.controls.roughness > 0).length };
+  };
+  const memory = () => new TasteProfileManager('test_learn', { load: () => null, save: () => {} });
+  const before = share(memory());
+  const taught = memory();
+  for (let i = 0; i < 10; i++) {
+    taught.saveDesign({ family: 'wireframes', seed: i, controls: { subMode: 'torus', complexity: 0.9, symmetry: 0.5, focus: 0.5, strokeWeight: 0.8, roughness: 0.4 } });
+  }
+  const after = share(taught);
+  assert(after.torus > before.torus * 2 && after.torus > after.sphere * 2, `Saving a sub-style raises that sub-style (torus ${before.torus} -> ${after.torus}, sphere ${before.sphere} -> ${after.sphere} of 600)`);
+  assert(after.rough / after.torus > 0.4, 'Next picks up the finish of saved patterns');
+}
 
 console.log(`\n${passedTests}/${totalTests} tests passed.`);

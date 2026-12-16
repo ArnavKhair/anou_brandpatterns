@@ -14,6 +14,7 @@
  */
 
 import { Scene } from '../scene.js';
+import { drawPose, rotateScene } from './pose.js';
 import { smoothstep, lerp, clamp01, nestedScales } from './smooth.js';
 
 export function normalizeCausticSubMode(subMode) {
@@ -34,14 +35,18 @@ export function generateCaustic(prng, controls = {}) {
   const mode = normalizeCausticSubMode(subMode);
   const pinched = mode === 'pinched';
   const H = 120;
-  const D = H * prng.range(1.05, 1.2);
+  // By seed: how wide the capsule is, how the ellipses crowd, which carry the accent, and the pose
+  const D = H * prng.range(0.75, 1.9);
+  const crowd = prng.range(0, 1);
+  const innerAccent = prng.boolean(0.4) ? prng.rangeInt(2, 4) : -1;
+  const pose = drawPose(prng);
   const asym = 1 - smoothstep(0.45, 0.9, symmetry);
   const lopsided = 1 - asym * prng.range(0.15, 0.3);
   const lean = prng.range(-1, 1) * asym * 0.12;
   // How far each ellipse reaches toward the centre (1 = it touches the centre)
-  const reach = lerp(0.8, 1.0, focus);
+  const reach = lerp(0.86, 1.0, focus);
   // Dense mode bunches the small ellipses toward the centre
-  const bunch = pinched ? 1.7 : 1.0;
+  const bunch = pinched ? lerp(1.0, 1.7, crowd) : lerp(0.75, 1.1, crowd);
   const scales = nestedScales(pinched ? 9 + complexity * 12 : 5 + complexity * 7);
 
   let maxX = 0;
@@ -54,7 +59,7 @@ export function generateCaustic(prng, controls = {}) {
       if (rx < 0.5) return;
       const isEnd = l === 0;
       scene.addEllipse(cx, 0, rx, H, lean * side * (1 - t), {
-        role: isEnd ? 'accent' : 'primary',
+        role: isEnd || l === innerAccent ? 'accent' : 'primary',
         zPriority: isEnd ? 8 : 5,
         allowOvershoot: isEnd,
         outer: isEnd,
@@ -76,5 +81,6 @@ export function generateCaustic(prng, controls = {}) {
   }
 
   scene.setBounds({ minX: -maxX, minY: -H * 1.05, maxX, maxY: H * 1.05 });
+  rotateScene(scene, pose);
   return scene;
 }

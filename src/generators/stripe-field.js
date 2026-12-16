@@ -144,11 +144,20 @@ export function generateStripeField(prng, controls = {}) {
     const R = 220;
     const alpha = prng.range(0, Math.PI);
     const beta = prng.range(Math.PI * 0.28, Math.PI * 0.5) * (prng.boolean(0.5) ? 1 : -1);
-    const hasVoid = prng.boolean(0.4);
-    const voidR = R * prng.range(0.18, 0.34);
+    const hasVoid = prng.boolean(0.55);
+    const voidR = R * prng.range(0.16, 0.42);
+    // The void can sit off centre, and the chords can crowd toward the middle or the rim
+    const voidAng = prng.range(0, Math.PI * 2);
+    const voidOff = prng.boolean(0.5) ? 0 : prng.range(0.2, 0.85) * (R * 0.92 - voidR);
+    const V = { x: voidOff * Math.cos(voidAng), y: voidOff * Math.sin(voidAng) };
+    // Split discs hatch each half in its own direction, or leave one half open
+    const split = prng.choice(['none', 'none', 'two', 'two', 'half']);
+    const splitAng = alpha + beta / 2;
+    const sx = -Math.sin(splitAng), sy = Math.cos(splitAng);
+    const crowd = prng.boolean(0.35) ? 1 : prng.range(0.68, 1.35);
 
     scene.addCircle(0, 0, R, { role: 'accent', zPriority: 8, allowOvershoot: true, outer: true });
-    if (hasVoid) scene.addCircle(0, 0, voidR, { role: 'primary', zPriority: 6 });
+    if (hasVoid) scene.addCircle(V.x, V.y, voidR, { role: 'primary', zPriority: 6 });
 
     // 8 to 36 chords; a new chord emerges at the rim with zero length
     const count = 8 + complexity * 28;
@@ -156,12 +165,25 @@ export function generateStripeField(prng, controls = {}) {
     // Focus cross-hatches: the second family draws itself in
     const cross = smoothstep(0.3, 0.85, focus);
 
-    const family = (ang, growth, role, offsetNoise) => {
+    /** The part of a segment on one side of the dividing diameter (side 0 = all of it). */
+    const clipSide = ([p, q], side) => {
+      if (!side) return [p, q];
+      const dp = (p.x * sx + p.y * sy) * side, dq = (q.x * sx + q.y * sy) * side;
+      if (dp <= 0 && dq <= 0) return null;
+      if (dp >= 0 && dq >= 0) return [p, q];
+      const t = dp / (dp - dq);
+      const m = { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
+      const kept = dp > 0 ? [p, m] : [m, q];
+      return Math.hypot(kept[1].x - kept[0].x, kept[1].y - kept[0].y) > 1 ? kept : null;
+    };
+
+    const family = (ang, growth, role, offsetNoise, side = 0) => {
       const ux = Math.cos(ang), uy = Math.sin(ang);
       const nx = -uy, ny = ux;
       for (let i = 1; i < MAX_STRIPES; i++) {
         let d = -R + i * spacing;
         if (d >= R) break;
+        d = Math.sign(d) * R * Math.pow(Math.abs(d) / R, crowd);
         d += noise[(i + offsetNoise) % MAX_STRIPES] * irregular * spacing * 0.45;
         const half = Math.sqrt(Math.max(0, R * R - d * d));
         if (half < 2) continue;
@@ -170,26 +192,39 @@ export function generateStripeField(prng, controls = {}) {
         const chordOpts = { role, isPolygonal: true, strokeWidthOverride: 0.7, zPriority: 5, opacity: fade < 1 ? fade : null };
         const a = { x: nx * d - ux * half, y: ny * d - uy * half };
         const b = { x: nx * d + ux * half, y: ny * d + uy * half };
-        const pts = partialPath([a, b], growth);
-        if (pts.length < 2) continue;
         // Chords stop at the void and resume past it
-        if (hasVoid && Math.abs(d) < voidR) {
-          const inner = Math.sqrt(voidR * voidR - d * d);
+        const vd = d - (V.x * nx + V.y * ny);
+        if (hasVoid && Math.abs(vd) < voidR) {
+          const inner = Math.sqrt(voidR * voidR - vd * vd);
+          const mid = V.x * ux + V.y * uy;
           const segs = [
-            [a, { x: nx * d - ux * inner, y: ny * d - uy * inner }],
-            [{ x: nx * d + ux * inner, y: ny * d + uy * inner }, b]
+            [a, { x: nx * d + ux * (mid - inner), y: ny * d + uy * (mid - inner) }],
+            [{ x: nx * d + ux * (mid + inner), y: ny * d + uy * (mid + inner) }, b]
           ];
           for (const seg of segs) {
-            const sp = partialPath(seg, growth);
+            const part = clipSide(seg, side);
+            const sp = part ? partialPath(part, growth) : [];
             if (sp.length >= 2) scene.addPath(sp, chordOpts);
           }
           continue;
         }
-        scene.addPath(pts, chordOpts);
+        const whole = clipSide([a, b], side);
+        const pts = whole ? partialPath(whole, growth) : [];
+        if (pts.length >= 2) scene.addPath(pts, chordOpts);
       }
     };
-    family(alpha, 1, 'primary', 0);
-    if (cross > 0.01) family(alpha + beta, cross, 'secondary', 17);
+    if (split === 'none') {
+      family(alpha, 1, 'primary', 0);
+      if (cross > 0.01) family(alpha + beta, cross, 'secondary', 17);
+    } else {
+      family(alpha, 1, 'primary', 0, 1);
+      if (split === 'two') family(alpha + beta, 1, 'primary', 17, -1);
+      if (cross > 0.01) family(alpha + beta, cross, 'secondary', 17, 1);
+      scene.addPath(
+        [{ x: -R * Math.cos(splitAng), y: -R * Math.sin(splitAng) }, { x: R * Math.cos(splitAng), y: R * Math.sin(splitAng) }],
+        { role: 'primary', isPolygonal: true, zPriority: 6, allowOvershoot: false }
+      );
+    }
 
     if (annotations) {
       scene.addCircle(0, 0, R * 1.07, { role: 'annotation', zPriority: 1 });

@@ -19,6 +19,7 @@
  */
 
 import { Scene } from '../scene.js';
+import { drawPose, rotateScene } from './pose.js';
 import { smoothstep, lerp, clamp01, predraw } from './smooth.js';
 
 export function normalizeFieldPlatesSubMode(subMode) {
@@ -81,9 +82,11 @@ export function generateFieldPlates(prng, controls = {}) {
   const mode = normalizeFieldPlatesSubMode(subMode);
   const asym = 1 - smoothstep(0.45, 0.9, symmetry);
   const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  // Every plate can come upright, on its side, upside down or (circular and open ones) tilted
+  const pose = drawPose(prng, { flip: true });
 
   if (mode === 'framed_fan') {
-    const W = 300, H = prng.range(150, 180);
+    const W = 300, H = prng.range(120, 230);
     scene.addPath([{ x: -W, y: -H }, { x: W, y: -H }, { x: W, y: H }, { x: -W, y: H }], {
       role: 'accent', isClosed: true, isPolygonal: true, zPriority: 9, allowOvershoot: true, outer: true
     });
@@ -127,7 +130,8 @@ export function generateFieldPlates(prng, controls = {}) {
     bump(b, -Rd, -Rd); bump(b, Rd, Rd);
     const inside = (p) => p.x * p.x + p.y * p.y <= Rd * Rd + 0.01;
     // Poles: P near the top, Q on the bottom rim; the construction runs along their axis
-    const yP = -Rd * lerp(0.3, 0.7, focus);
+    const yP = -Rd * Math.min(0.82, Math.max(0.1, lerp(0.3, 0.7, focus) + prng.range(-0.2, 0.15)));
+    const latSpread = prng.range(1.3, 2.4);
     const yQ = Rd;
     const a = (yQ - yP) / 2, m = (yP + yQ) / 2;
     const lean = prng.range(-1, 1) * asym * 0.25;
@@ -147,7 +151,7 @@ export function generateFieldPlates(prng, controls = {}) {
     const nLat = 3 + complexity * 4;
     for (let j = 0; j < Math.ceil(nLat - 1e-9); j++) {
       const g = clamp01(nLat - j);
-      const tau = 0.35 + (j / nLat) * 1.9;
+      const tau = 0.35 + (j / nLat) * latSpread;
       const cy = m - a / Math.tanh(tau);
       const r = a / Math.sinh(tau);
       addClippedCircle(scene, 0, cy, r, inside, { role: 'secondary', zPriority: 4, allowOvershoot: false, opacity: g < 1 ? g : null }, 96);
@@ -159,9 +163,11 @@ export function generateFieldPlates(prng, controls = {}) {
     }
   } else if (mode === 'tangent_dipole') {
     const gap = 8;
-    const lift = 26;
+    const lift = prng.range(10, 58);
+    // Rings squash or stretch along the dipole axis and still all touch at the pole
+    const squash = prng.range(0.68, 1.15);
     const Rmax = 140;
-    const bunch = lerp(1.0, 2.6, focus);
+    const bunch = lerp(1.0, 2.6, focus) * prng.range(0.7, 1.25);
     const lower = 1 - asym * prng.range(0.18, 0.32);
     const nRings = 4 + complexity * 6;
     const nArcs = 1 + complexity * 2;
@@ -175,7 +181,7 @@ export function generateFieldPlates(prng, controls = {}) {
         const s = Math.pow(1 - l / nRings, bunch);
         const r = Rmax * sc * s;
         if (r < 1) continue;
-        scene.addCircle(0, P.y + side * r, r, {
+        scene.addEllipse(0, P.y + side * r * squash, r, r * squash, 0, {
           role: l === 0 ? 'accent' : 'primary', zPriority: l === 0 ? 8 : 5,
           allowOvershoot: l === 0, outer: l === 0, opacity: g < 1 ? g : null
         });
@@ -199,7 +205,7 @@ export function generateFieldPlates(prng, controls = {}) {
         }
       }
       scene.addDot(0, P.y, 4.5, { filled: true, role: 'node', isGlow: true });
-      bump(b, -Rmax * sc, P.y + side * 2 * Rmax * sc);
+      bump(b, -Rmax * sc, P.y + side * 2 * Rmax * sc * squash);
       bump(b, Rmax * sc, P.y);
     }
     // The bold rule between the halves, with a fine second line (part of the figure)
@@ -212,12 +218,15 @@ export function generateFieldPlates(prng, controls = {}) {
     }
   } else {
     // bipolar: poles at (±a, 0); everything clipped to a disk
-    const a = lerp(110, 60, focus);
+    const a = lerp(110, 60, focus) * prng.range(0.75, 1.4);
+    const rimmed = prng.boolean(0.4);
+    const tau0 = prng.range(0.32, 0.7);
     const Rc = 260;
     const inside = (p) => p.x * p.x + p.y * p.y <= Rc * Rc + 0.01;
     const skew = prng.range(-1, 1) * asym * 0.3;
     // The clip disk is the frame, so adding circles never reframes the figure
     bump(b, -Rc, -Rc); bump(b, Rc, Rc);
+    if (rimmed) scene.addCircle(0, 0, Rc, { role: 'primary', zPriority: 6, allowOvershoot: true, outer: true });
     // Field circles through both poles: centres (0, k) on the perpendicular bisector
     const nField = 4 + complexity * 8;
     for (let i = 0; i < Math.ceil(nField - 1e-9); i++) {
@@ -235,7 +244,7 @@ export function generateFieldPlates(prng, controls = {}) {
     for (const side of [-1, 1]) {
       for (let j = 0; j < Math.ceil(nEq - 1e-9); j++) {
         const g = clamp01(nEq - j);
-        const tau = 0.45 + (j / nEq) * 1.8 * (side === 1 ? 1 : tilt);
+        const tau = tau0 + (j / nEq) * 1.8 * (side === 1 ? 1 : tilt);
         const cx = side * a / Math.tanh(tau);
         const r = a / Math.sinh(tau);
         addClippedCircle(scene, cx, 0, r, inside, { role: j === 0 ? 'accent' : 'secondary', zPriority: j === 0 ? 8 : 4, allowOvershoot: j === 0, opacity: g < 1 ? g : null }, 72);
@@ -249,5 +258,7 @@ export function generateFieldPlates(prng, controls = {}) {
   }
 
   scene.setBounds(b);
+  if (mode === 'framed_fan') rotateScene(scene, Math.round(pose / (Math.PI / 2)) * (Math.PI / 2));
+  else rotateScene(scene, pose, { keepBounds: mode !== 'tangent_dipole' });
   return scene;
 }

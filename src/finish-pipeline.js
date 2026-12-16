@@ -23,7 +23,20 @@ import {
 const EPS = 1e-3;
 const GRID_CELLS = 20;
 const CELL_SIZE = 50; // 20 * 50 = 1000px viewport
-const KNOCKOUT_GAP_HALF = 6; // ±6px arc-length gap
+const KNOCKOUT_GAP_HALF = 6; // ±6px arc-length gap at the default weight
+
+/** Widths written in the generators (strokeWidthOverride, dots, arrowheads) are sized for this weight. */
+export const BASE_STROKE_WEIGHT = 1.4;
+
+/** Dots, stars and arrowheads grow with the line weight, but more slowly than the lines. */
+function markScale(strokeWeight) {
+  return Math.max(0.75, Math.pow(strokeWeight / BASE_STROKE_WEIGHT, 0.6));
+}
+
+/** Half-width of a crossing gap: heavier lines need a wider gap to stay visibly open. */
+function knockoutGapHalf(strokeWeight) {
+  return Math.max(4.5, KNOCKOUT_GAP_HALF + (strokeWeight - BASE_STROKE_WEIGHT) * 1.1);
+}
 
 export function runFinishPipeline(scene, finishControls = {}, options = {}) {
   if (options.skipKnockout) {
@@ -158,6 +171,19 @@ export function runStylePass(scene, finishControls = {}) {
     }
   }
 
+  // Marks follow the stroke weight, so they neither vanish under bold lines nor swamp hairlines
+  const marks = markScale(strokeWeight);
+  const lineScale = strokeWeight / BASE_STROKE_WEIGHT;
+  for (const d of outputDots) {
+    d.r *= marks;
+    d.strokeWidth = (d.isGlow ? 0.8 : 1.2) * lineScale;
+  }
+  for (const st of outputStars) st.size *= marks;
+  for (const a of outputArrows) {
+    a.size *= marks;
+    a.strokeWidth = BASE_STROKE_WEIGHT * lineScale;
+  }
+
   return {
     paths: outputPaths,
     dots: outputDots,
@@ -218,7 +244,7 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
 
   // Clean curved path -> Eager Schneider cubic Bézier fitting (ε = 0.15px)
   if (roughness <= 0.01 && lineBreaks <= 0.01 && weightVariation <= 0.05) {
-    const segments = fitCubicBeziers(pts, 0.15, el.isClosed);
+    const segments = fitCubicBeziers(pts, el.fitTolerance || 0.15, el.isClosed);
     if (segments.length === 0) return result;
 
     if (el.taper) {
@@ -305,7 +331,7 @@ function emitTaperedArc(el, tierWidth, tierOpacity, outputPaths, outputDots) {
       startAngle: tailStart,
       strokeWidth: Math.max(0.8, tierWidth * 0.9),
       opacity: tierOpacity,
-      dashArray: `0.1 ${endDotSpacing}`
+      dashArray: `0.1 ${dotGap(endDotSpacing, tierWidth)}`
     });
   }
 
@@ -363,7 +389,7 @@ function emitTaperedBeziers(segments, el, tierWidth, tierOpacity, outputPaths, o
       allowKnockout: el.allowKnockout,
       strokeWidth: Math.max(0.8, tierWidth * 0.9),
       opacity: tierOpacity,
-      dashArray: `0.1 ${endDotSpacing}`
+      dashArray: `0.1 ${dotGap(endDotSpacing, tierWidth)}`
     });
   }
 
@@ -387,6 +413,7 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
   const styled = runStylePass(scene, finishControls);
 
   const halos = (scene.exclusionHalos || []).slice();
+  const gapHalf = knockoutGapHalf(finishControls.strokeWeight ?? BASE_STROKE_WEIGHT);
 
   // Separate foreground (zPriority >= 7) vs background (zPriority < 7)
   const fgElements = styled.paths.filter(p => (p.zPriority ?? 0) >= 7);
@@ -481,8 +508,8 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
               if (hitT !== null) {
                 const hitLen = cum[i] + hitT * (cum[i + 1] - cum[i]);
                 gapIntervals.push({
-                  start: hitLen - KNOCKOUT_GAP_HALF,
-                  end: hitLen + KNOCKOUT_GAP_HALF
+                  start: hitLen - gapHalf,
+                  end: hitLen + gapHalf
                 });
               }
             }
@@ -717,12 +744,17 @@ function slicePolylineByArcLength(flat, cum, startLen, endLen) {
 // Tier Styling & Auxiliary Helpers
 // ============================================================================
 
+/** Dot spacing that keeps round dots apart on heavy strokes. */
+function dotGap(spacing, width) {
+  return Math.max(spacing, Number((width * 2.2).toFixed(1)));
+}
+
 function resolveTierStyle(el, baseWeight) {
   const style = resolveTierStyleBase(el, baseWeight);
   if (el.dotted) {
     // Round caps turn near-zero dashes into dots
-    style.dashArray = `0.1 ${(el.dotSpacing || 6).toFixed(1)}`;
-    style.tierWidth = Math.max(style.tierWidth, 1.6);
+    style.tierWidth = Math.max(style.tierWidth, 1.6 * (baseWeight / BASE_STROKE_WEIGHT));
+    style.dashArray = `0.1 ${dotGap(el.dotSpacing || 6, style.tierWidth).toFixed(1)}`;
   }
   return style;
 }
@@ -730,37 +762,42 @@ function resolveTierStyle(el, baseWeight) {
 function resolveTierStyleBase(el, baseWeight) {
   const role = el.role || 'primary';
   const isBack = el.visibility === 'back';
+  // A generator's own width is meant for the default weight and scales with the slider
+  const fixed = el.strokeWidthOverride == null
+    ? null
+    : Math.max(0.3, el.strokeWidthOverride * (baseWeight / BASE_STROKE_WEIGHT));
 
   if (isBack) {
+    const tierWidth = fixed ?? Math.max(0.6, baseWeight * 0.6);
     return {
-      tierWidth: el.strokeWidthOverride ?? Math.max(0.6, baseWeight * 0.6),
+      tierWidth,
       tierOpacity: el.opacity ?? 0.55,
-      dashArray: '2 5'
+      dashArray: `2 ${Math.max(5, Number((tierWidth * 3).toFixed(1)))}`
     };
   }
   if (role === 'guide' || role === 'annotation') {
     return {
-      tierWidth: el.strokeWidthOverride ?? Math.max(0.5, baseWeight * 0.5),
+      tierWidth: fixed ?? Math.max(0.5, baseWeight * 0.5),
       tierOpacity: el.opacity ?? 0.42,
       dashArray: null
     };
   }
   if (role === 'secondary') {
     return {
-      tierWidth: el.strokeWidthOverride ?? Math.max(0.55, baseWeight * 0.65),
+      tierWidth: fixed ?? Math.max(0.55, baseWeight * 0.65),
       tierOpacity: el.opacity ?? 0.85,
       dashArray: null
     };
   }
   if (role === 'accent' || el.isAccent) {
     return {
-      tierWidth: el.strokeWidthOverride ?? Math.min(4.5, baseWeight * 1.85),
+      tierWidth: fixed ?? Math.max(Math.min(4.5, baseWeight * 1.85), baseWeight * 1.3),
       tierOpacity: el.opacity ?? 1.0,
       dashArray: null
     };
   }
   return {
-    tierWidth: el.strokeWidthOverride ?? baseWeight,
+    tierWidth: fixed ?? baseWeight,
     tierOpacity: el.opacity ?? 1.0,
     dashArray: null
   };

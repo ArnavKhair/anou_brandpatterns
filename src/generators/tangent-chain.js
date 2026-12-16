@@ -37,7 +37,7 @@ export function generateTangentChain(prng, controls = {}) {
   };
 
   if (mode === 'circle_packing') {
-    // 6 to 9 circles; the last one sweeps in as complexity rises
+    // 6 to 9 circles; the last one fades in as complexity rises
     const chainCount = 6 + complexity * 3;
     const ratio = prng.range(0.68, 0.82);
     const turnAngle = prng.range(Math.PI * 0.36, Math.PI * 0.65);

@@ -5,7 +5,7 @@
  *   with deterministic vertex nodes / concave stars at 100% or alternating 50% of cusps.
  * - seed_of_life: overlapping circle lattice. Square (3x3 grid or 2x2 quatrefoil, by seed) below
  *   Symmetry 0.5, hexagonal flower above. Outer ring solid or broken into arcs, one crescent accent.
- * Rings and circles added by Complexity sweep in gradually instead of popping in.
+ * Rings and circles added by Complexity fade in gradually instead of popping in.
  */
 
 import { Scene } from '../scene.js';
@@ -60,17 +60,23 @@ export function generateRosette(prng, controls = {}) {
     const brokenCount = prng.rangeInt(3, 6);
     const brokenGap = prng.range(0.12, 0.3);
     const ringStart = prng.range(0, Math.PI * 2);
+    // By seed: lattice turn, how far the circles overlap, whether a ring encloses the figure,
+    // and which circle carries the accent when no ring does
+    const turn = prng.boolean(0.4) ? 0 : prng.range(0, Math.PI / 2);
+    const overlap = prng.boolean(0.4) ? 1 : prng.range(0.72, 1.4);
+    const ringed = prng.boolean(0.55);
+    const accentPick = prng.range(0, 1);
 
     // Square <-> hex is the one switch that can't blend: it's declared in STEP_POINTS
     const useHex = symmetry >= 0.5;
     const cellR = maxR * (0.42 - 0.08 * complexity);
-    const spacing = cellR * (useHex ? 1.0 : 1.05);
+    const spacing = cellR * (useHex ? 1.0 : 1.05) * overlap;
     const circles = []; // { x, y, r, g }  g = growth 0..1
 
     let outerR;
     if (useHex) {
       // 6-fold flower: center + ring 1; ring 2 grows in with complexity
-      const ring2 = smoothstep(0.4, 0.85, complexity);
+      const ring2 = smoothstep(0.2, 0.6, complexity);
       circles.push({ x: 0, y: 0, r: cellR, g: 1 });
       for (let ring = 1; ring <= 2; ring++) {
         const g = ring === 1 ? 1 : ring2;
@@ -115,14 +121,23 @@ export function generateRosette(prng, controls = {}) {
       addGrowingCircle(scene, 0, 0, d * 2 * 1.04, inner, ringStart + 1, { role: 'secondary', strokeWidthOverride: 0.7, zPriority: 3 });
     }
 
+    const ct = Math.cos(turn), st = Math.sin(turn);
+    for (const c of circles) Object.assign(c, { x: c.x * ct - c.y * st, y: c.x * st + c.y * ct });
+    const settled = circles.filter((c) => c.g >= 0.999);
+    const accentCircle = ringed ? null : circles[Math.floor(accentPick * Math.min(4, settled.length))];
     for (const c of circles) {
-      // Growing circles sweep in from the side facing the centre
-      const start = Math.atan2(-c.y, -c.x) || 0;
-      addGrowingCircle(scene, c.x, c.y, c.r, c.g, start, { role: 'primary', zPriority: 5 });
+      const isAccent = c === accentCircle;
+      addGrowingCircle(scene, c.x, c.y, c.r, c.g, 0, {
+        role: isAccent ? 'accent' : 'primary',
+        zPriority: isAccent ? 8 : 5,
+        allowOvershoot: !ringed
+      });
     }
 
     // Outer ring: solid, or broken into arcs with gaps
-    if (brokenRing) {
+    if (!ringed) {
+      // The circles stand alone, as in the lattice plates
+    } else if (brokenRing) {
       const step = (Math.PI * 2) / brokenCount;
       for (let i = 0; i < brokenCount; i++) {
         const a0 = ringStart + i * step;
@@ -132,10 +147,12 @@ export function generateRosette(prng, controls = {}) {
       emitCircle(0, 0, outerR, { role: 'secondary', zPriority: 3, allowOvershoot: true, outer: true });
     }
 
-    scene.addArc(0, 0, outerR, outerR, crescentStart, crescentStart + crescentSpan, 0, {
-      role: 'accent',
-      zPriority: 8
-    });
+    if (ringed) {
+      scene.addArc(0, 0, outerR, outerR, crescentStart, crescentStart + crescentSpan, 0, {
+        role: 'accent',
+        zPriority: 8
+      });
+    }
 
     // Intersection dots fade in as the circles that make them finish growing
     const intersections = [];
@@ -165,7 +182,7 @@ export function generateRosette(prng, controls = {}) {
     const baseN = prng.choice([4, 5, 6, 6, 7, 8, 8, 10, 12, 16]);
     const twistDir = prng.boolean(0.5) ? 1 : -1;
 
-    // 1 to 3 rings; the next ring sweeps in as complexity rises
+    // 1 to 3 rings; the next ring fades in as complexity rises
     const rings = 1 + complexity * 2;
     // Low symmetry twists each inner ring and thins out every other cusp node
     const twist = (1 - symmetry) * twistDir;

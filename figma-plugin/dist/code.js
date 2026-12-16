@@ -1,4 +1,7 @@
 (() => {
+  // src/generators/index.js
+  var ENGINE_VERSION = 2;
+
   // figma-plugin/src/code.js
   var PROFILE_KEY = "atom_taste_profile";
   var SNAPSHOT_PREFIX = "atom_saved_svg:";
@@ -6,6 +9,7 @@
   var STATE_KEY = "atomState";
   var PRESET_KEY = "atomPreset";
   var CANVAS_SIZE = 1e3;
+  var FIGURE_SHARE = 0.74;
   var IS_SLIDES = figma.editorType === "slides";
   var SLIDE_FIT = 0.6;
   figma.showUI(__html__, { width: 756, height: 485, themeColors: false, title: "Anou Pattern Generator" });
@@ -70,10 +74,21 @@
     if (sel.length !== 1) return null;
     return readAtomState(sel[0]) ? sel[0] : null;
   }
-  function postSelection() {
+  async function postSelection() {
     const node = selectedAtomNode();
     if (node) {
-      figma.ui.postMessage({ type: "selection-atom", state: readAtomState(node), name: node.name });
+      const state = readAtomState(node);
+      let original = null;
+      if ((state.engine || 1) !== ENGINE_VERSION) {
+        try {
+          original = await node.exportAsync({ format: "SVG_STRING" });
+        } catch (e) {
+          original = null;
+        }
+        const now = selectedAtomNode();
+        if (!now || now.id !== node.id) return;
+      }
+      figma.ui.postMessage({ type: "selection-atom", state, name: node.name, original });
     } else {
       figma.ui.postMessage({ type: "selection-none" });
     }
@@ -113,7 +128,8 @@
     return null;
   }
   function fitInto(node, target, msg, share = 1) {
-    const scale = msg.preset ? Math.min(target.width / node.width, target.height / node.height) * share : Math.min(target.width, target.height) * share / CANVAS_SIZE;
+    const fig = msg.figure || { width: CANVAS_SIZE * FIGURE_SHARE, height: CANVAS_SIZE * FIGURE_SHARE };
+    const scale = msg.preset || msg.original ? Math.min(target.width / node.width, target.height / node.height) * share : Math.min(target.width / fig.width, target.height / fig.height) * FIGURE_SHARE * share;
     node.rescale(scale);
     target.appendChild(node);
     node.x = (target.width - node.width) / 2;

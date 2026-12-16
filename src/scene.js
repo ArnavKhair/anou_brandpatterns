@@ -100,6 +100,7 @@ export class Scene {
       isAccent: role === 'accent',
       strokeWidthOverride: options.strokeWidthOverride ?? null,
       opacity: options.opacity ?? null,
+      fitTolerance: options.fitTolerance ?? null,
       seed: this._nextSeed(options.seed)
     };
   }

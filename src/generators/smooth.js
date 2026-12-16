@@ -48,16 +48,21 @@ export function nestedScales(n) {
   return out;
 }
 
+/** Opacity each role draws at when an element doesn't set its own (see resolveTierStyle). */
+const ROLE_OPACITY = { secondary: 0.85, guide: 0.42, annotation: 0.42 };
+
 /**
- * A circle that grows in as its stroke sweeps from `startAng`.
- * t >= 1 gives a full circle; smaller t gives an arc of t * 360°.
+ * A circle that fades in with t (0..1). It is always drawn whole: a part-swept circle reads as a
+ * broken one, and the sliders rest on steps where several circles would be part-way at once.
+ * `startAng` is unused and kept so callers don't change.
  */
 export function addGrowingCircle(scene, cx, cy, r, t, startAng, opts = {}) {
-  if (!(r > 0) || t <= 0.01) return;
+  // Below 3% it can't be seen and would only add a stray vector to the canvas
+  if (!(r > 0) || t <= 0.03) return;
   if (t >= 0.999) {
     scene.addCircle(cx, cy, r, opts);
   } else {
-    scene.addArc(cx, cy, r, r, startAng, startAng + Math.PI * 2 * t, 0, { allowOvershoot: false, ...opts });
+    scene.addCircle(cx, cy, r, { ...opts, allowOvershoot: false, opacity: t * (opts.opacity ?? ROLE_OPACITY[opts.role] ?? 1) });
   }
 }
 

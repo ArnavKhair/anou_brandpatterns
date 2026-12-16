@@ -32,9 +32,9 @@ export function generateFieldLines(prng, controls = {}) {
   const mode = normalizeFieldLinesSubMode(subMode);
 
   if (mode === 'parallel_ribbon') {
-    // Optical caustic density: N in [32, 48], u_i = sin^2((pi * i) / (2 * N))
+    // Optical caustic density: N in [26, 42], u_i = sin^2((pi * i) / (2 * N))
     // No Tier 1 background grid, bounding box, or edge ticks!
-    const N = Math.round(32 + complexity * 16);
+    const N = Math.round(26 + complexity * 16);
     const waveFreq = prng.range(0.75, 1.05);
     const waveAmp = prng.range(48, 88);
     const rotAngle = prng.range(-0.35, 0.35);
@@ -50,7 +50,7 @@ export function generateFieldLines(prng, controls = {}) {
       const tt = t * flip;
       const shape = convergence === 'fan'
         ? Math.pow((tt + 1) / 2, 0.85)
-        : Math.pow(Math.abs(tt), 0.85);
+        : Math.pow(Math.hypot(tt, 0.05), 0.9); // rounded, so lines pass through the waist without a kink
       return pinch + (1 - pinch) * shape;
     };
 
@@ -100,10 +100,11 @@ export function generateFieldLines(prng, controls = {}) {
             strokeWidthOverride: isAccent ? null : 0.72,
             allowKnockout: false,
             zPriority: isAccent ? 8 : 5,
+            fitTolerance: 0.8,
             reachEnds
           });
         } else {
-          scene.addPath(piece.pts, { role: 'primary', visibility: 'back', strokeWidthOverride: 0.65, zPriority: 1, reachEnds });
+          scene.addPath(piece.pts, { role: 'primary', visibility: 'back', strokeWidthOverride: 0.65, zPriority: 1, fitTolerance: 0.8, reachEnds });
         }
       }
     }

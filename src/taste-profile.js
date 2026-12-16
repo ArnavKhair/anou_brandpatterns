@@ -7,12 +7,17 @@
  * - About 1 in 5 Nexts is a wildcard: any family, any slider value from 0 to 1, random texture.
  * - Repeats are avoided: no family more than twice in the last 5 patterns, and no design too
  *   close to one of the last 12 of the same sub-style.
+ * - Saves teach it: families, sub-styles, slider values and finish (texture) all lean toward them,
+ *   more strongly as saves add up.
+ * - Each candidate is checked before it is proposed: too empty, too clogged or too much like a
+ *   recent pattern and it draws again.
  * - Supports subMode, family and layout locking.
  */
 
 import { createPRNG } from './math.js';
 import { INITIAL_REFERENCES } from './initial-references.js';
-import { GENERATOR_FAMILIES, getDefaultSubMode, normalizeSubMode, normalizeLayout, normalizeFoci } from './generators/index.js';
+import { inkMap, inkSimilarity } from './ink-map.js';
+import { ENGINE_VERSION, GENERATOR_FAMILIES, generateScene, getDefaultSubMode, normalizeSubMode, normalizeLayout, normalizeFoci } from './generators/index.js';
 
 const ALL_FAMILIES = Object.keys(GENERATOR_FAMILIES);
 
@@ -60,6 +65,15 @@ const WILDCARD_CHANCE = 0.2;
 const LAYOUT_IDS = ['single'];
 const LAYOUT_WEIGHTS = { normal: [1], wildcard: [1] };
 const HISTORY_WINDOW = 12;
+/** A save says more about the team's taste than one of the built-in references. */
+const SAVE_WEIGHT = 2;
+/** Share of sub-style picks that ignore saves, so every sub-style keeps coming up. */
+const SUBMODE_EXPLORE = 0.3;
+/** Quality check limits: share of the canvas inked, share of inked cells that are nearly solid. */
+const MIN_COVERAGE = 0.0025;
+const MAX_CLOGGED = 0.08;
+const MAX_SIMILARITY = 0.95;
+const LOOK_HISTORY = 8;
 const FAMILY_COOLDOWN = { window: 5, max: 2 };
 
 const SLIDER_KEYS = [
@@ -108,16 +122,24 @@ export class TasteProfileManager {
 
   computeStatistics() {
     const corpus = [...this.references, ...this.savedDesigns];
+    this.savedSet = new Set(this.savedDesigns);
     this.familyCounts = {};
     for (const f of ALL_FAMILIES) this.familyCounts[f] = 0;
     for (const item of corpus) {
       if (this.familyCounts[item.family] !== undefined) {
-        this.familyCounts[item.family]++;
+        this.familyCounts[item.family] += this.weightOf(item);
       }
     }
 
+    // Saves per sub-style (the references don't name one)
+    this.subModeCounts = {};
+    for (const d of this.savedDesigns) {
+      const k = `${d.family}/${normalizeSubMode(d.family, d.subMode)}`;
+      this.subModeCounts[k] = (this.subModeCounts[k] || 0) + 1;
+    }
+
     this.familyWeights = {};
-    const totalCount = corpus.length;
+    const totalCount = corpus.reduce((sum, item) => sum + this.weightOf(item), 0);
     for (const f of ALL_FAMILIES) {
       const nudge = this.familyNudges[f] || 0;
       const rawWeight = (this.familyCounts[f] + 1) / (totalCount + ALL_FAMILIES.length);
@@ -125,11 +147,11 @@ export class TasteProfileManager {
     }
 
     this.sliderStats = {};
+    const texture = { mean: 0.0, stdDev: 0.0 };
     for (const key of SLIDER_KEYS) {
-      const values = corpus.map(item => ZERO_DEFAULT_TEXTURE_KEYS.has(key) ? 0.0 : (item[key] ?? 0.5));
-      const mean = values.reduce((a, b) => a + b, 0) / values.length;
-      const variance = values.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / values.length;
-      this.sliderStats[key] = { mean, stdDev: ZERO_DEFAULT_TEXTURE_KEYS.has(key) ? 0.0 : Math.max(0.12, Math.sqrt(variance)) };
+      this.sliderStats[key] = ZERO_DEFAULT_TEXTURE_KEYS.has(key)
+        ? texture
+        : this.weightedStats(corpus, key, key === 'strokeWeight' ? 1.4 : 0.5, 0.12);
     }
 
     this.familySliderStats = {};
@@ -137,16 +159,9 @@ export class TasteProfileManager {
       const famItems = corpus.filter(item => item.family === f);
       this.familySliderStats[f] = {};
       for (const key of SLIDER_KEYS) {
-        if (ZERO_DEFAULT_TEXTURE_KEYS.has(key)) {
-          this.familySliderStats[f][key] = { mean: 0.0, stdDev: 0.0 };
-        } else if (famItems.length === 0) {
-          this.familySliderStats[f][key] = this.sliderStats[key];
-        } else {
-          const vals = famItems.map(item => item[key] ?? this.sliderStats[key].mean);
-          const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-          const variance = vals.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / vals.length;
-          this.familySliderStats[f][key] = { mean, stdDev: Math.max(0.14, Math.sqrt(variance)) };
-        }
+        this.familySliderStats[f][key] = ZERO_DEFAULT_TEXTURE_KEYS.has(key) || famItems.length === 0
+          ? this.sliderStats[key]
+          : this.weightedStats(famItems, key, this.sliderStats[key].mean, 0.14);
       }
     }
 
@@ -157,10 +172,70 @@ export class TasteProfileManager {
     }
   }
 
+  weightOf(item) {
+    return this.savedSet.has(item) ? SAVE_WEIGHT : 1;
+  }
+
+  /** Mean and spread of `key` over `items`, saves counting more than references. */
+  weightedStats(items, key, fallback, minStd) {
+    let total = 0, mean = 0, variance = 0;
+    for (const item of items) {
+      const w = this.weightOf(item);
+      total += w;
+      mean += w * (item[key] ?? fallback);
+    }
+    mean /= total;
+    for (const item of items) variance += this.weightOf(item) * Math.pow((item[key] ?? fallback) - mean, 2);
+    return { mean, stdDev: Math.max(minStd, Math.sqrt(variance / total)) };
+  }
+
+  /** How far saves outweigh the moods: 0 with none, approaching 1 as they add up. */
+  saveConfidence(family) {
+    const n = this.savedDesigns.filter((d) => d.family === family).length;
+    return n / (n + 6);
+  }
+
+  sampleSubMode(family, prng, learn) {
+    const subModes = GENERATOR_FAMILIES[family]?.subModes || [];
+    if (!subModes.length) return getDefaultSubMode(family);
+    if (!learn) return prng.choice(subModes).id;
+    const counts = subModes.map((s) => 1 + SAVE_WEIGHT * (this.subModeCounts[`${family}/${s.id}`] || 0));
+    const total = counts.reduce((a, b) => a + b, 0);
+    return prng.weightedChoice(subModes, counts.map((c) => SUBMODE_EXPLORE / subModes.length + (1 - SUBMODE_EXPLORE) * (c / total))).id;
+  }
+
+  /** A finish value learned from this family's saves, or null to leave it to the mood. */
+  sampleSavedTexture(key, family, prng) {
+    const saves = this.savedDesigns.filter((d) => d.family === family);
+    if (!saves.length) return null;
+    const used = saves.map((d) => d[key] || 0).filter((v) => v > 0.01);
+    if (!prng.boolean(this.saveConfidence(family))) return null;
+    if (!prng.boolean(used.length / saves.length)) return 0;
+    const mean = used.reduce((a, b) => a + b, 0) / used.length;
+    return parseFloat(Math.max(0, Math.min(1, prng.gaussian(mean, 0.08))).toFixed(2));
+  }
+
+  /**
+   * Looks at a candidate before it is proposed. A clogged one is tried again with lighter lines
+   * (unless the weight is locked); returns { ok, cells }.
+   */
+  inspect(family, seed, controls, locks) {
+    const scene = generateScene(family, createPRNG(seed), controls);
+    let look = inkMap(scene, controls);
+    while (look.clogged > MAX_CLOGGED && !locks.strokeWeight && controls.strokeWeight > 0.8) {
+      controls.strokeWeight = parseFloat(Math.max(0.8, controls.strokeWeight * 0.75).toFixed(2));
+      look = inkMap(scene, controls);
+    }
+    const ok = look.coverage >= MIN_COVERAGE && look.clogged <= MAX_CLOGGED &&
+      !this.recentHistory.slice(-LOOK_HISTORY).some((h) => h.cells && inkSimilarity(h.cells, look.cells) > MAX_SIMILARITY);
+    return { ok, cells: look.cells };
+  }
+
   saveDesign(design) {
     const toSave = {
       id: `fav-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       timestamp: Date.now(),
+      engine: design.engine ?? ENGINE_VERSION,
       family: design.family,
       subMode: normalizeSubMode(design.family, design.controls.subMode),
       seed: design.seed,
@@ -212,8 +287,12 @@ export class TasteProfileManager {
 
     let chosenFamily = locks.family && currentDesign.family ? currentDesign.family : null;
     let chosenControls;
+    let newSeed;
+    let cells = null;
+    // Several focal points take longer to draw, so they get fewer looks
+    let looks = normalizeFoci(currentValues.foci) > 1 ? 2 : 5;
 
-    for (let attempt = 0; attempt < 12; attempt++) {
+    for (let attempt = 0; attempt < 16; attempt++) {
       if (!locks.family || !currentDesign.family) {
         if (isWildcard) {
           chosenFamily = prng.choice(ALL_FAMILIES);
@@ -229,17 +308,23 @@ export class TasteProfileManager {
 
       const lockedFamily = locks.family && currentDesign.family;
       if (!lockedFamily && this.isFamilyCoolingDown(chosenFamily)) continue;
-      if (!this.isTooCloseToRecent(chosenFamily, chosenControls)) break;
+      if (this.isTooCloseToRecent(chosenFamily, chosenControls)) continue;
+
+      // Focal points are the user's choice: Next keeps the current count and never raises it
+      chosenControls.foci = normalizeFoci(currentValues.foci);
+      newSeed = prng.rangeInt(100000, 9999999);
+      const look = this.inspect(chosenFamily, newSeed, chosenControls, locks);
+      cells = look.cells;
+      if (look.ok || --looks <= 0) break;
     }
-
-    // Focal points are the user's choice: Next keeps the current count and never raises it
     chosenControls.foci = normalizeFoci(currentValues.foci);
+    newSeed = newSeed ?? prng.rangeInt(100000, 9999999);
 
-    const newSeed = prng.rangeInt(100000, 9999999);
     this.recentHistory.push({
       family: chosenFamily,
       controls: { ...chosenControls },
-      seed: newSeed
+      seed: newSeed,
+      cells
     });
     if (this.recentHistory.length > 20) this.recentHistory.shift();
 
@@ -265,18 +350,20 @@ export class TasteProfileManager {
 
   sampleProfileControls(locks, currentValues, prng, family, mood = null) {
     const controls = {};
+    const moodShare = 0.65 * (1 - 0.6 * this.saveConfidence(family));
     const famStats = (family && this.familySliderStats && this.familySliderStats[family]) || this.sliderStats;
 
     for (const key of SLIDER_KEYS) {
       if (locks[key] && currentValues[key] !== undefined) {
         controls[key] = currentValues[key];
       } else if (ZERO_DEFAULT_TEXTURE_KEYS.has(key)) {
-        // Texture comes only from the mood: clean moods stay razor-sharp
+        // Texture comes from the mood (clean moods stay razor-sharp) until saves say otherwise
         const target = mood ? mood[key] || 0 : 0;
-        controls[key] = target > 0 ? parseFloat(Math.max(0, Math.min(1, prng.gaussian(target, 0.08))).toFixed(2)) : 0.0;
+        const learned = this.sampleSavedTexture(key, family, prng);
+        controls[key] = learned !== null ? learned : target > 0 ? parseFloat(Math.max(0, Math.min(1, prng.gaussian(target, 0.08))).toFixed(2)) : 0.0;
       } else {
         const stats = famStats[key] || this.sliderStats[key];
-        const targetMean = mood ? (mood[key] * 0.65 + stats.mean * 0.35) : stats.mean;
+        const targetMean = mood ? mood[key] * moodShare + stats.mean * (1 - moodShare) : stats.mean;
         const spread = mood ? Math.max(0.08, stats.stdDev * 0.75) : stats.stdDev;
         let val = prng.gaussian(targetMean, spread);
         if (key === 'strokeWeight') {
@@ -298,7 +385,7 @@ export class TasteProfileManager {
     if (locks.subMode && currentValues.subMode !== undefined) {
       controls.subMode = normalizeSubMode(family, currentValues.subMode);
     } else if (famObj && famObj.subModes.length > 0) {
-      controls.subMode = prng.choice(famObj.subModes).id;
+      controls.subMode = this.sampleSubMode(family, prng, true);
     } else {
       controls.subMode = getDefaultSubMode(family);
     }
@@ -334,7 +421,7 @@ export class TasteProfileManager {
     if (locks.subMode && currentValues.subMode !== undefined) {
       controls.subMode = normalizeSubMode(family, currentValues.subMode);
     } else if (famObj && famObj.subModes.length > 0) {
-      controls.subMode = prng.choice(famObj.subModes).id;
+      controls.subMode = this.sampleSubMode(family, prng, false);
     } else {
       controls.subMode = getDefaultSubMode(family);
     }

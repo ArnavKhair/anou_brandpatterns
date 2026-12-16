@@ -273,7 +273,8 @@ export class App {
 
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON' || e.target.tagName === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'SELECT') return;
+      if (e.target.tagName === 'INPUT' && (e.key === ' ' || e.target.type !== 'checkbox')) return;
       if (e.key === ' ' || e.key === 'ArrowRight') {
         e.preventDefault();
         this.next();

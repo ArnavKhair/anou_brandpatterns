@@ -10,6 +10,9 @@
  * History keeps the last 5 patterns. Back/Next and the page dots move through them; Next only
  * makes a new pattern from the newest one, and control changes edit the current slot in place.
  *
+ * Patterns made by an older engine version show their original artwork (design.original) until a
+ * control is changed; only then are they redrawn.
+ *
  * Saved patterns are frozen: the finished SVG is stored when you press Save and shown from then
  * on, so later generator changes never alter them. They're grouped by save date and can be
  * copied (paste into Figma) or downloaded one at a time. SVGs dropped into figma-plugin/user-saved/
@@ -17,7 +20,7 @@
  */
 
 import { createPRNG } from '../../../src/math.js';
-import { GENERATOR_FAMILIES, COMPOSITION_CONTROLS, LAYOUTS, generateScene, getLiveControls, getStepPoints, normalizeLayout, normalizeSubMode, normalizeFoci } from '../../../src/generators/index.js';
+import { ENGINE_VERSION, GENERATOR_FAMILIES, COMPOSITION_CONTROLS, LAYOUTS, generateScene, getLiveControls, getStepPoints, normalizeLayout, normalizeSubMode, normalizeFoci } from '../../../src/generators/index.js';
 import { runFinishPipeline } from '../../../src/finish-pipeline.js';
 import { writeSVG } from '../../../src/svg-writer.js';
 import { TasteProfileManager } from '../../../src/taste-profile.js';
@@ -232,8 +235,9 @@ class PluginApp {
           if (changed) {
             valEl.textContent = text;
             this.currentDesign.controls[key] = value;
+            this.releaseOriginal();
             this.commitToHistory();
-            if (rebuild) this.rebuildScene({ skipKnockout: true });
+            if (rebuild || !this.currentScene) this.rebuildScene({ skipKnockout: true });
             else this.render({ skipKnockout: true });
             this.renderTags();
             this.syncSaveButton();
@@ -248,7 +252,19 @@ class PluginApp {
 
   bindEvents() {
     const d = this.dom;
-    d.tabs.forEach((tab) => tab.addEventListener('click', () => this.showTab(tab.dataset.tab)));
+    const tabs = [...d.tabs];
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => this.showTab(tab.dataset.tab));
+      tab.addEventListener('keydown', (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const next = tabs[(to + tabs.length) % tabs.length];
+        next.focus();
+        this.showTab(next.dataset.tab);
+      });
+    });
 
     d.nextBtn.addEventListener('click', () => this.next());
     d.backBtn.addEventListener('click', () => this.back());
@@ -264,6 +280,7 @@ class PluginApp {
 
     d.annotationsCheck.addEventListener('change', () => {
       this.currentDesign.controls.annotations = d.annotationsCheck.checked;
+      this.releaseOriginal();
       this.commitToHistory();
       this.rebuildScene();
       this.renderTags();
@@ -282,8 +299,10 @@ class PluginApp {
     });
 
     window.addEventListener('keydown', (e) => {
-      const tag = e.target.tagName;
-      if (tag === 'INPUT' || tag === 'BUTTON' || this.activeTab !== 'generator') return;
+      if (this.activeTab !== 'generator' || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Shortcuts keep working after a button is clicked (Enter still presses a focused button).
+      // A focused checkbox keeps Space, its only key.
+      if (e.target.tagName === 'INPUT' && e.key === ' ') return;
       if (e.key === ' ' || e.key === 'ArrowRight') {
         e.preventDefault();
         this.next();
@@ -342,7 +361,7 @@ class PluginApp {
       this.start();
     } else if (msg.type === 'selection-atom') {
       this.start();
-      this.loadFromSelection(msg.state);
+      this.loadFromSelection(msg.state, msg.original);
     } else if (msg.type === 'selection-none') {
       this.setEditing(false);
     }
@@ -354,10 +373,12 @@ class PluginApp {
     this.next();
   }
 
-  loadFromSelection(state) {
+  loadFromSelection(state, original = null) {
     if (!state || !state.family) return;
     const family = GENERATOR_FAMILIES[state.family] ? state.family : 'rosettes';
-    const design = this.cleanDesign({ family, seed: state.seed, controls: state.controls || {} });
+    const design = this.cleanDesign({ family, seed: state.seed, controls: state.controls || {}, engine: state.engine });
+    if (original && design.engine !== ENGINE_VERSION) design.original = recolorSVG(original, PREVIEW_COLOR);
+    else design.engine = ENGINE_VERSION;
     if (state.theme) this.setTheme(state.theme);
     const cur = this.currentDesign;
     if (!cur || JSON.stringify(cur) !== JSON.stringify(design)) {
@@ -369,10 +390,11 @@ class PluginApp {
   }
 
   /** Keeps only controls that still exist (drops depthTilt / framing from older patterns). */
-  cleanDesign({ family, seed, controls }) {
+  cleanDesign({ family, seed, controls, engine }) {
     return {
       family,
       seed,
+      engine: engine || 1,
       controls: {
         subMode: normalizeSubMode(family, controls.subMode),
         complexity: controls.complexity ?? 0.5,
@@ -394,7 +416,27 @@ class PluginApp {
     this.editingSelection = on;
     this.dom.insertBtn.textContent = on ? 'Replace selected' : 'Insert';
     this.dom.insertNewBtn.classList.toggle('hidden', !on);
-    this.pane.setChip(on ? 'Editing selection' : null);
+    this.syncOriginal();
+  }
+
+  /** Older artwork stays as it was drawn, and can't be replaced by a redraw, until a control changes. */
+  syncOriginal() {
+    const original = !!this.currentDesign?.original;
+    const btn = this.dom.insertBtn;
+    btn.disabled = this.editingSelection && original;
+    btn.title = btn.disabled
+      ? 'This is the original artwork from an earlier version. Change a control to redraw it.'
+      : 'Put this pattern on the canvas, fitted to the selected frame';
+    this.pane.setChip(original ? 'Original artwork' : this.editingSelection ? 'Editing selection' : null);
+  }
+
+  /** The user changed something: from here on the pattern is drawn by the current engine. */
+  releaseOriginal() {
+    this.currentDesign.engine = ENGINE_VERSION;
+    if (!this.currentDesign.original) return;
+    delete this.currentDesign.original;
+    this.currentScene = null;
+    this.syncOriginal();
   }
 
   // ---------- History ----------
@@ -428,7 +470,7 @@ class PluginApp {
     }
     // No locks: they only affected the next pattern, not the current preview.
     const r = this.tasteProfile.generateNext({}, this.currentDesign || {});
-    const design = this.cleanDesign({ family: r.family, seed: r.seed, controls: r.controls });
+    const design = this.cleanDesign({ family: r.family, seed: r.seed, controls: r.controls, engine: ENGINE_VERSION });
     snapControlsToSteps(design.controls);
     this.pushHistory(design);
     this.loadDesign(design);
@@ -460,7 +502,14 @@ class PluginApp {
     if (!design) return;
     this.currentDesign = JSON.parse(JSON.stringify(design));
     this.syncControlsToUI();
-    this.rebuildScene();
+    if (this.currentDesign.original) {
+      clearTimeout(this.knockoutTimer);
+      this.currentScene = null;
+      this.pane.show(this.currentDesign.original);
+    } else {
+      this.rebuildScene();
+    }
+    this.syncOriginal();
     this.renderTags();
     this.renderStack();
     this.renderDots();
@@ -565,7 +614,7 @@ class PluginApp {
     if (!d) return null;
     const keys = ['complexity', 'symmetry', 'focus', 'strokeWeight', 'weightVariation', 'roughness', 'lineBreaks', 'overshoot'];
     return this.tasteProfile.savedDesigns.find((f) =>
-      f.family === d.family && f.seed === d.seed &&
+      f.family === d.family && f.seed === d.seed && (f.engine || 1) === (d.engine || 1) &&
       normalizeSubMode(f.family, f.subMode) === d.controls.subMode &&
       normalizeLayout(f.layout) === normalizeLayout(d.controls.layout) &&
       normalizeFoci(f.foci) === normalizeFoci(d.controls.foci) &&
@@ -626,6 +675,7 @@ class PluginApp {
 
   /** Preview SVG for a design. Knockouts are skipped for small thumbnails. */
   designSVG(design, { full = false } = {}) {
+    if (design.original) return design.original;
     try {
       const scene = generateScene(design.family, createPRNG(design.seed), design.controls);
       const rendered = runFinishPipeline(scene, design.controls, { skipKnockout: !full });
@@ -645,20 +695,27 @@ class PluginApp {
 
   // ---------- Canvas ----------
 
-  exportSVG(design) {
+  /** The finished SVG in the theme's stroke color, with the figure's size for fitting it to a frame. */
+  exportPattern(design) {
+    if (design.original) return { svg: recolorSVG(design.original, THEMES[this.theme].stroke), original: true };
     const scene = generateScene(design.family, createPRNG(design.seed), design.controls);
     const rendered = runFinishPipeline(scene, design.controls, { skipKnockout: false });
     const color = THEMES[this.theme].stroke;
-    return writeSVG(rendered, { strokeColor: color, fillColor: color });
+    return { svg: writeSVG(rendered, { strokeColor: color, fillColor: color }), figure: this.figureSize(scene) };
+  }
+
+  figureSize(scene) {
+    const b = scene.coreBounds;
+    return { width: b.maxX - b.minX, height: b.maxY - b.minY };
   }
 
   insertDesign(design, type = 'insert') {
     if (!design) return;
     post({
       type,
-      svg: this.exportSVG(design),
+      ...this.exportPattern(design),
       name: `Anou / ${this.patternLabel(design)}`,
-      state: { family: design.family, seed: design.seed, controls: design.controls, theme: this.theme }
+      state: { family: design.family, seed: design.seed, controls: design.controls, theme: this.theme, engine: design.engine }
     });
   }
 
@@ -693,7 +750,7 @@ class PluginApp {
   backfillSnapshots() {
     for (const fav of this.tasteProfile.savedDesigns) {
       if (this.snapshots[fav.id]) continue;
-      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav });
+      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav, engine: fav.engine });
       const svg = this.designSVG(design, { full: true });
       if (svg) this.storeSnapshot(fav.id, svg, fav.timestamp);
     }
@@ -705,7 +762,7 @@ class PluginApp {
    */
   savedEntries() {
     const entries = this.tasteProfile.savedDesigns.slice().reverse().map((fav) => {
-      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav });
+      const design = this.cleanDesign({ family: fav.family, seed: fav.seed, controls: fav, engine: fav.engine });
       const snap = this.snapshots[fav.id];
       const savedAt = snap?.savedAt || fav.timestamp || Date.now();
       const date = saveDate(savedAt);
@@ -853,8 +910,12 @@ class PluginApp {
       post({
         type: 'insert',
         svg: this.themedSavedSVG(entry),
+        // Only this engine's own saves can be measured; older ones fit by their square, as before
+        figure: d.engine === ENGINE_VERSION
+          ? this.figureSize(generateScene(d.family, createPRNG(d.seed), d.controls))
+          : null,
         name: `Anou / ${entry.label}`,
-        state: { family: d.family, seed: d.seed, controls: d.controls, theme: this.theme }
+        state: { family: d.family, seed: d.seed, controls: d.controls, theme: this.theme, engine: d.engine }
       });
     } else {
       post({ type: 'insert-svg', svg: this.themedSavedSVG(entry), name: `Anou / ${entry.label}`, preset: entry.label });

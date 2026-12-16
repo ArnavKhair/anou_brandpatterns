@@ -24,7 +24,7 @@
 
   --bg-canvas: var(--anou-gray-00);
   --text-primary: var(--anou-gray-100);
-  --text-secondary: var(--anou-gray-70);
+  --text-secondary: var(--anou-gray-80);
   --focus: var(--anou-teal-70);
 
   --radius-md: 10px;
@@ -36,10 +36,10 @@
   --theme-bg: var(--anou-gray-00);
   --theme-stroke: var(--anou-gray-30);
   --theme-border: var(--anou-gray-30);
-  --theme-ink: var(--anou-gray-70);
+  --theme-ink: var(--anou-gray-80);
 }
 
-.app[data-theme="light"] { --theme-bg: var(--anou-gray-00); --theme-stroke: var(--anou-gray-30); --theme-border: var(--anou-gray-30); --theme-ink: var(--anou-gray-70); }
+.app[data-theme="light"] { --theme-bg: var(--anou-gray-00); --theme-stroke: var(--anou-gray-30); --theme-border: var(--anou-gray-30); --theme-ink: var(--anou-gray-80); }
 .app[data-theme="amber"] { --theme-bg: var(--anou-orange-70); --theme-stroke: var(--anou-orange-90); --theme-border: var(--anou-orange-90); --theme-ink: var(--anou-orange-00); }
 .app[data-theme="dark"]  { --theme-bg: var(--anou-gray-100); --theme-stroke: var(--anou-gray-80); --theme-border: var(--anou-gray-80); --theme-ink: var(--anou-gray-30); }
 
@@ -84,6 +84,7 @@ button:disabled { cursor: default; }
 .tab:hover { background: var(--anou-gray-20); color: var(--text-primary); }
 .tab.active { background: var(--anou-gray-30); color: var(--text-primary); }
 .tab-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.tab.active .tab-count { color: inherit; }
 .tab-count:empty { display: none; }
 
 /* ---------- Buttons ---------- */

@@ -18,7 +18,7 @@ npx serve .
 Then open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ### 2. Phase 1 Review Material (Contact Sheet)
-Open `contact-sheet.html` directly in your browser to inspect 6 seeds generated across all 7 motif families (42 designs total).
+Open `contact-sheet.html` directly in your browser to inspect 6 presets of every sub-style in all 16 motif families. Regenerate it with `node generate-contact-sheet.js`.
 
 ### 3. Figma Plugin
 **Install (no build needed, `figma-plugin/dist/` is committed):**
@@ -37,8 +37,9 @@ The plugin runs in **Figma Design** and **Figma Slides**. In Slides, Insert plac
 - Controls (in the plugin and the web app) are rows of 10 blocks: click a block (or drag across them, or use the arrow keys) to pick a step; block 1 is the lowest setting (off, for Finish controls). Next always lands on a step. Where a pattern switches structure between two blocks (e.g. a circle lattice going from square to hexagonal), a small divider marks the gap; hover the row to see what changes there.
 - **Reach** (Finish) runs strokes past their ends: lines continue straight, curves keep bending (up to 60°), arcs sweep further, closed shapes open with crossing tails, and the figure's outer shape grows past the canvas edge, where it's cropped.
 - The three color swatches (light, amber, dark) set the preview colors **and** the stroke color of the inserted vectors.
-- **Insert** puts the pattern on the canvas as vectors (named groups). If a frame is selected, the pattern is scaled to fit it, and the strokes scale with it.
+- **Insert** puts the pattern on the canvas as vectors (named groups). If a frame is selected, the figure is scaled to fit it (a wide figure fills a wide frame), and the strokes scale with it.
 - Select a pattern you inserted earlier and the plugin loads its settings (and color). Change anything and click **Replace selected**. Position, size and rotation stay the same.
+- **Patterns made by an earlier version are never redrawn on their own.** Selecting one shows its original artwork; it's redrawn (and can be replaced) only once you change a control. When a change to the generators alters what a seed draws, raise `ENGINE_VERSION` in `src/generators/index.js`.
 - **Save** (or `S`) keeps the pattern in the Saved tab (Figma clientStorage) and teaches Next your taste. Click it again to unsave. **Reset taste profile** lives in the Saved tab.
 - **Saved patterns are frozen.** Save stores the finished SVG, and the Saved tab always shows that SVG, so changes to the generators never alter work someone already saved. Patterns saved before this existed are frozen the first time the plugin opens after the update. Saves are grouped by date (newest first).
 - Each saved pattern has **Copy SVG** and **Download** (on the card on hover, and next to Insert). Copy puts the SVG on the clipboard: paste it anywhere in Figma (`⌘V`) for editable vectors. Download saves one file named `dec-2--Orbit Systems · Keplerian #1234.svg`. Both use the current swatch color.
@@ -57,7 +58,7 @@ npm run watch:plugin   # rebuild on change
 
 ## 🎨 Architectural Overview
 
-### 1. The 11 Motif Families
+### 1. The 16 Motif Families
 Every family also comes in four **layouts**: single, ruled (long construction rules running off the figure), stacked (a smaller second figure below) and mirrored. Next always picks single. Ruled, stacked and mirrored remain only so older patterns reopened from the canvas render as they were (ruled added stray rules through the figure).
 Every family can also have 1–4 **focal points** (`foci`). Sub-styles listed in `NATIVE_FOCI` (`src/generators/multi-focus.js`) draw them into one structure (field superposition, shared boundaries, one spine or frame); the rest fall back to `src/generators/foci.js`, which sets smaller figures of the same family around the first one and joins them by their outer geometry.
 1. **Rosettes and circle lattices**: Overlapping circles on hex, square, ring, or nested lattices with center glow dots and crossing nodes.
@@ -86,7 +87,7 @@ Every family can also have 1–4 **focal points** (`foci`). Sub-styles listed in
 - **Finish Controls (Instant Restyling < 50ms)**:
   - `Rough to Clean`: Displaces paths with smooth gradient noise up to 3.5px + fine jitter (> 0.6) + faint pencil redraw pass (> 0.5).
   - `Line Breaks`: Cuts deterministic gaps (up to 6 per 1000px).
-  - `Stroke Weight`: Hairline (0.6px) to bold (6.0px), default 1.4px; accents draw at 2.2×.
+  - `Stroke Weight`: Hairline (0.6px) to bold (6.0px), default 1.4px; accents draw at 1.85× (always heavier than the other lines). Every line, dot, arrowhead and crossing gap follows it.
   - `Weight Variation`: Chunks paths into 8–24 segments with smooth sinusoidal width swing.
   - `Reach` (stored as `overshoot`): Extends strokes past their ends by up to 40% of their length (straight edges of closed shapes by up to 16%, drafting style), keeps curves bending, opens closed shapes with crossing tails, and grows the outer shape up to 1.5× past the canvas edge.
 
@@ -95,7 +96,9 @@ Every family can also have 1–4 **focal points** (`foci`). Sub-styles listed in
 - **Initial Baseline**: Pre-scored against 50 library references.
 - **Smoothing**: Laplace-smoothed family weights ensure no family drops to zero.
 - **Next Algorithm**:
-  - Samples family by learned weight.
+  - Samples family and sub-style by learned weight (a save counts double a library reference; 30% of sub-style picks ignore saves so none disappears).
+  - Picks up the finish (roughness, line breaks, weight variation, Reach) of a family's saves as they add up.
+  - Looks at each candidate before proposing it (`src/ink-map.js`): draws again if it's nearly empty or too much like one of the last 8, and lightens the stroke if lines clog together.
   - Draws control values from Gaussian distribution around saved means ($\sigma \ge 0.12$).
   - Respects **locked sliders** (locks keep current values across generations).
   - Picks one of six moods at random (never the same one twice in a row). Four are clean; "Sparse Gesture" and "Dense Engraving" add Reach, weight variation and a little roughness.

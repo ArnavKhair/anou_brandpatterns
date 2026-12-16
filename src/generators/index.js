@@ -25,6 +25,13 @@ import { nativeMultiFocus } from './multi-focus.js';
 
 export { LAYOUTS, normalizeLayout, normalizeFoci, MAX_FOCI };
 
+/**
+ * Raise this whenever the same seed and controls would draw a different pattern. Patterns and saves
+ * carry the version they were made with (none = 1), so older artwork is shown as it was drawn
+ * instead of being silently redrawn.
+ */
+export const ENGINE_VERSION = 2;
+
 export const GENERATOR_FAMILIES = {
   rosettes: {
     id: 'rosettes',

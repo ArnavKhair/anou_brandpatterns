@@ -4,12 +4,16 @@
  * - Inserts generated SVGs as vector layers (named groups kept intact)
  * - Stores each pattern's generator state (incl. color theme) on the node (pluginData)
  *   so selecting it later reloads its settings in the UI and enables "Replace selected"
+ * - Patterns made by an older engine version are sent to the UI as they look on the canvas, so
+ *   selecting one never redraws it
  * - Inserts pre-selected reference SVGs (no generator state, never replaced)
  * - Persists the personal taste profile (saved patterns) in figma.clientStorage
  * - Keeps a frozen SVG snapshot of every saved pattern (one clientStorage key each), so later
  *   generator changes never alter what someone saved
  * - Runs in Figma Design and Figma Slides (in Slides, patterns go inside a slide)
  */
+
+import { ENGINE_VERSION } from '../../src/generators/index.js';
 
 const PROFILE_KEY = 'atom_taste_profile';
 const SNAPSHOT_PREFIX = 'atom_saved_svg:';
@@ -18,6 +22,8 @@ const SNAPSHOT_WARN_BYTES = 4 * 1024 * 1024;
 const STATE_KEY = 'atomState';
 const PRESET_KEY = 'atomPreset';
 const CANVAS_SIZE = 1000;
+/** Share of the frame a figure's longer side fills (the generators frame figures at the same share). */
+const FIGURE_SHARE = 0.74;
 const IS_SLIDES = figma.editorType === 'slides';
 /** In Slides a pattern dropped into an empty slide fills this share of the slide's shorter side. */
 const SLIDE_FIT = 0.6;
@@ -94,10 +100,22 @@ function selectedAtomNode() {
   return readAtomState(sel[0]) ? sel[0] : null;
 }
 
-function postSelection() {
+async function postSelection() {
   const node = selectedAtomNode();
   if (node) {
-    figma.ui.postMessage({ type: 'selection-atom', state: readAtomState(node), name: node.name });
+    const state = readAtomState(node);
+    let original = null;
+    if ((state.engine || 1) !== ENGINE_VERSION) {
+      try {
+        original = await node.exportAsync({ format: 'SVG_STRING' });
+      } catch (e) {
+        original = null;
+      }
+      // The selection may have moved on while exporting
+      const now = selectedAtomNode();
+      if (!now || now.id !== node.id) return;
+    }
+    figma.ui.postMessage({ type: 'selection-atom', state, name: node.name, original });
   } else {
     figma.ui.postMessage({ type: 'selection-none' });
   }
@@ -149,9 +167,11 @@ function currentSlide() {
 function fitInto(node, target, msg, share = 1) {
   // rescale (not resize) so stroke weights scale with the artwork and match the preview
   // Generated patterns share a square CANVAS_SIZE; pre-selected SVGs come in any size and aspect, so fit them by their own bounds
-  const scale = msg.preset
+  // Generated figures fit by the figure itself, so a wide one fills a wide frame
+  const fig = msg.figure || { width: CANVAS_SIZE * FIGURE_SHARE, height: CANVAS_SIZE * FIGURE_SHARE };
+  const scale = msg.preset || msg.original
     ? Math.min(target.width / node.width, target.height / node.height) * share
-    : (Math.min(target.width, target.height) * share) / CANVAS_SIZE;
+    : Math.min(target.width / fig.width, target.height / fig.height) * FIGURE_SHARE * share;
   node.rescale(scale);
   target.appendChild(node);
   node.x = (target.width - node.width) / 2;
