@@ -17,6 +17,7 @@
   --anou-gray-80: #6c625b;
   --anou-gray-70: #837871;
   --anou-gray-50: #b0a59e;
+  --anou-gray-40: #c7bdb6;
   --anou-gray-30: #ddd5cf;
   --anou-gray-20: #f4ede9;
   --anou-gray-00: #f6f5f5;
@@ -32,16 +33,16 @@
   --row: 22px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* Pattern theme (set per [data-theme] on .app) */
+  /* Pattern theme (set per [data-theme] on .app and .viewer) */
   --theme-bg: var(--anou-gray-00);
-  --theme-stroke: var(--anou-gray-30);
+  --theme-stroke: var(--anou-gray-40);
   --theme-border: var(--anou-gray-30);
   --theme-ink: var(--anou-gray-80);
 }
 
-.app[data-theme="light"] { --theme-bg: var(--anou-gray-00); --theme-stroke: var(--anou-gray-30); --theme-border: var(--anou-gray-30); --theme-ink: var(--anou-gray-80); }
-.app[data-theme="amber"] { --theme-bg: var(--anou-orange-70); --theme-stroke: var(--anou-orange-90); --theme-border: var(--anou-orange-90); --theme-ink: var(--anou-orange-00); }
-.app[data-theme="dark"]  { --theme-bg: var(--anou-gray-100); --theme-stroke: var(--anou-gray-80); --theme-border: var(--anou-gray-80); --theme-ink: var(--anou-gray-30); }
+:is(.app, .viewer)[data-theme="light"] { --theme-bg: var(--anou-gray-00); --theme-stroke: var(--anou-gray-40); --theme-border: var(--anou-gray-30); --theme-ink: var(--anou-gray-80); }
+:is(.app, .viewer)[data-theme="amber"] { --theme-bg: var(--anou-orange-70); --theme-stroke: var(--anou-orange-90); --theme-border: var(--anou-orange-90); --theme-ink: var(--anou-orange-00); }
+:is(.app, .viewer)[data-theme="dark"]  { --theme-bg: var(--anou-gray-100); --theme-stroke: var(--anou-gray-80); --theme-border: var(--anou-gray-80); --theme-ink: var(--anou-gray-30); }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -243,6 +244,7 @@ button:disabled { cursor: default; }
 .preview svg { display: block; width: 100%; height: 100%; }
 .preview.front { right: 0; top: 0; width: 350px; height: 350px; }
 .preview-art { position: absolute; inset: 0; }
+.preview.has-art { cursor: zoom-in; }
 .preview.behind { opacity: 0.5; }
 .preview.behind-1 { left: 14px; top: 14px; width: 321px; height: 321px; }
 .preview.behind-2 { left: 0; top: 23px; width: 302px; height: 302px; }
@@ -260,6 +262,42 @@ button:disabled { cursor: default; }
   color: var(--theme-ink); font-size: 12px;
 }
 .preview.has-art .preview-empty { display: none; }
+
+/* ---------- Full-screen preview ----------
+   The square leaves a gutter on both sides, so the X never covers the pattern. */
+.viewer {
+  --side: calc(100vh - 30px);
+  position: fixed; inset: 0; z-index: 10;
+  display: grid; place-items: center;
+  background: var(--bg-canvas);
+}
+.viewer-art {
+  width: var(--side); height: var(--side);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--theme-border);
+  background: var(--theme-bg);
+  color: var(--theme-stroke);
+  overflow: hidden;
+  cursor: zoom-in;
+  touch-action: none;
+}
+.viewer-art svg { display: block; width: 100%; height: 100%; }
+.viewer-art[aria-pressed="true"] { cursor: none; }
+.viewer-close { position: absolute; top: 15px; right: 15px; }
+/* The X is drawn as a filled shape */
+.viewer-close .icon path { stroke: none; }
+.lens {
+  position: absolute; left: 0; top: 0;
+  width: 180px; height: 180px; border-radius: 50%;
+  border: 2px solid var(--anou-white);
+  background: var(--theme-bg);
+  color: var(--theme-stroke);
+  box-shadow: 0 0 0 1px var(--anou-gray-50), 0 6px 18px rgba(63, 55, 51, 0.28);
+  overflow: hidden;
+  pointer-events: none;
+}
+.lens-art { position: absolute; inset: 0; }
+.lens-art svg { display: block; width: 100%; height: 100%; }
 
 /* Recent patterns: iOS-style page dots under the preview */
 .page-dots {
@@ -285,7 +323,9 @@ button:disabled { cursor: default; }
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; flex: none; }
 .list-hint { color: var(--text-secondary); font-size: 12px; }
 .list-foot { display: flex; flex: none; }
-.list-foot .btn-ghost { margin-left: -10px; }
+#reset-profile-btn { margin-left: -10px; }
+.reset-confirm { display: flex; align-items: center; gap: 5px; }
+.reset-confirm p { color: var(--text-primary); line-height: 1.4; margin-right: 5px; }
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .grid:empty { display: none; }
 .btn-icon { width: 30px; padding: 0; }

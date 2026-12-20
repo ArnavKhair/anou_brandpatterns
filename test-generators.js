@@ -4,7 +4,7 @@
 
 import { createPRNG } from './src/math.js';
 import { Scene } from './src/scene.js';
-import { GENERATOR_FAMILIES, generateScene, LIVE_CONTROLS, COMPOSITION_CONTROLS, getLiveControls, getStepPoints, LAYOUTS } from './src/generators/index.js';
+import { GENERATOR_FAMILIES, generateScene, LIVE_CONTROLS, COMPOSITION_CONTROLS, getLiveControls, getStepPoints, LAYOUTS, ENGINE_VERSION, drawsAsMade } from './src/generators/index.js';
 import { runFinishPipeline } from './src/finish-pipeline.js';
 import { writeSVG } from './src/svg-writer.js';
 import { TasteProfileManager } from './src/taste-profile.js';
@@ -388,5 +388,10 @@ assert(varietyOk, 'Different seeds give visibly different patterns on every sub-
   assert(after.torus > before.torus * 2 && after.torus > after.sphere * 2, `Saving a sub-style raises that sub-style (torus ${before.torus} -> ${after.torus}, sphere ${before.sphere} -> ${after.sphere} of 600)`);
   assert(after.rough / after.torus > 0.4, 'Next picks up the finish of saved patterns');
 }
+
+// Test 12: Which older patterns can be treated as current
+assert(drawsAsMade(ENGINE_VERSION, { roughness: 1 }) && drawsAsMade(2, { strokeWeight: 2, overshoot: 1 }) &&
+  !drawsAsMade(2, { roughness: 0.3 }) && !drawsAsMade(1, {}) && !drawsAsMade(undefined, {}) && !drawsAsMade(ENGINE_VERSION + 1, {}),
+  'Only older patterns that still draw the same count as current');
 
 console.log(`\n${passedTests}/${totalTests} tests passed.`);

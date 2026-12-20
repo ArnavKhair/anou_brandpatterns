@@ -36,10 +36,11 @@ The plugin runs in **Figma Design** and **Figma Slides**. In Slides, Insert plac
 - Only controls that change the current pattern are shown. Composition sliders (Complexity, Symmetry, Focus, Annotations) appear only for the families they affect; Focal points, Stroke weight and the Finish sliders always apply. Every control updates the preview live.
 - Controls (in the plugin and the web app) are rows of 10 blocks: click a block (or drag across them, or use the arrow keys) to pick a step; block 1 is the lowest setting (off, for Finish controls). Next always lands on a step. Where a pattern switches structure between two blocks (e.g. a circle lattice going from square to hexagonal), a small divider marks the gap; hover the row to see what changes there.
 - **Reach** (Finish) runs strokes past their ends: lines continue straight, curves keep bending (up to 60°), arcs sweep further, closed shapes open with crossing tails, and the figure's outer shape grows past the canvas edge, where it's cropped.
+- **Click the preview** (any tab) to see the pattern full screen: the window keeps its size and shows only the square, centered, and an X. Click the pattern to turn on a 3x magnifier that follows the cursor, click again to turn it off. `Esc` steps back one level. In the Generator, `Space` and the arrow keys still flip through patterns while it's open.
 - The three color swatches (light, amber, dark) set the preview colors **and** the stroke color of the inserted vectors.
-- **Insert** puts the pattern on the canvas as vectors (named groups). If a frame is selected, the figure is scaled to fit it (a wide figure fills a wide frame), and the strokes scale with it.
-- Select a pattern you inserted earlier and the plugin loads its settings (and color). Change anything and click **Replace selected**. Position, size and rotation stay the same.
-- **Patterns made by an earlier version are never redrawn on their own.** Selecting one shows its original artwork; it's redrawn (and can be replaced) only once you change a control. When a change to the generators alters what a seed draws, raise `ENGINE_VERSION` in `src/generators/index.js`.
+- **Insert** puts the pattern on the canvas as vectors (named groups). If a frame is selected, the figure is scaled to fit it (a wide figure fills a wide frame), and the strokes scale with it. In an auto-layout frame the pattern is placed absolutely, so the frame's content doesn't move. Every insert and replace is its own undo step.
+- Select a pattern you inserted earlier and the plugin loads its settings (and color). Change anything and click **Replace selected**. Position, size, rotation, effects, blend mode, opacity and a custom layer name stay the same. So do colors changed on the canvas (per layer group, including linked styles and variables), unless you click a swatch in the plugin first.
+- **Patterns made by an earlier version are never redrawn on their own.** If the current version would draw one differently, selecting it shows its original artwork; it's redrawn (and can be replaced) only once you change a control. When a change alters what a seed draws, raise `ENGINE_VERSION` in `src/generators/index.js` (and `CLEAN_ENGINE_VERSION` if patterns without texture change), then run `node test-golden.js --update`. `npm test` fails until you do.
 - **Save** (or `S`) keeps the pattern in the Saved tab (Figma clientStorage) and teaches Next your taste. Click it again to unsave. **Reset taste profile** lives in the Saved tab.
 - **Saved patterns are frozen.** Save stores the finished SVG, and the Saved tab always shows that SVG, so changes to the generators never alter work someone already saved. Patterns saved before this existed are frozen the first time the plugin opens after the update. Saves are grouped by date (newest first).
 - Each saved pattern has **Copy SVG** and **Download** (on the card on hover, and next to Insert). Copy puts the SVG on the clipboard: paste it anywhere in Figma (`⌘V`) for editable vectors. Download saves one file named `dec-2--Orbit Systems · Keplerian #1234.svg`. Both use the current swatch color.
@@ -52,6 +53,7 @@ The plugin runs in **Figma Design** and **Figma Slides**. In Slides, Insert plac
 npm install
 npm run build:plugin   # → figma-plugin/dist/{code.js, ui.html}
 npm run watch:plugin   # rebuild on change
+npm test               # generators, textures, fixed-seed fingerprints and the Figma side (with a stand-in for Figma)
 ```
 
 ---
@@ -85,10 +87,10 @@ Every family can also have 1–4 **focal points** (`foci`). Sub-styles listed in
   - `Focus`: 0 to 1 (scattered to central focal concentration).
   - `Annotation Artifacts`: Axes, crosshairs, construction rules, ticks and callouts. Only you turn these on: Next keeps the checkbox as it is, and Reach never extends an annotation or guide line.
 - **Finish Controls (Instant Restyling < 50ms)**:
-  - `Rough to Clean`: Displaces paths with smooth gradient noise up to 3.5px + fine jitter (> 0.6) + faint pencil redraw pass (> 0.5).
+  - `Rough to Clean`: Displaces paths with smooth gradient noise up to 3.5px + fine jitter (> 0.6, spaced further apart on dense patterns to keep anchors down).
   - `Line Breaks`: Cuts deterministic gaps (up to 6 per 1000px).
   - `Stroke Weight`: Hairline (0.6px) to bold (6.0px), default 1.4px; accents draw at 1.85× (always heavier than the other lines). Every line, dot, arrowhead and crossing gap follows it.
-  - `Weight Variation`: Chunks paths into 8–24 segments with smooth sinusoidal width swing.
+  - `Weight Variation`: Splits each line into up to 10 stretches whose widths swell along the whole line.
   - `Reach` (stored as `overshoot`): Extends strokes past their ends by up to 40% of their length (straight edges of closed shapes by up to 16%, drafting style), keeps curves bending, opens closed shapes with crossing tails, and grows the outer shape up to 1.5× past the canvas edge.
 
 ### 3. Taste Profile & Adaptive Learning
@@ -110,7 +112,7 @@ Every family can also have 1–4 **focal points** (`foci`). Sub-styles listed in
 - Pure black strokes (`#000000`), `fill="none"`, `stroke-linecap="round"`.
 - Dots are filled circles (`fill="#000000"`, `stroke="none"`).
 - Six named groups: `structure`, `accent`, `nodes`, `arrows`, `hidden`, `guides`.
-- Anchor points capped under 3000.
+- Curves are fitted, so a pattern with one focal point stays under 3000 anchor points, textured or not. Crossing gaps show with every finish.
 - One-click **Copy SVG** markup for instant paste onto any Figma canvas.
 
 ---

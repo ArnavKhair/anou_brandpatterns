@@ -16,14 +16,22 @@ import {
   flattenBezierSegments,
   subSegmentCubic,
   sampleArc,
-  sampleEllipse,
-  catmullRomToBeziers
+  sampleEllipse
 } from './math.js';
 
 const EPS = 1e-3;
 const GRID_CELLS = 20;
 const CELL_SIZE = 50; // 20 * 50 = 1000px viewport
 const KNOCKOUT_GAP_HALF = 6; // ±6px arc-length gap at the default weight
+/** Curve-fit tolerance: rough lines can stray a little further, which keeps their anchors few. */
+const FIT_TOLERANCE = 0.15;
+const ROUGH_FIT_TOLERANCE = 0.35;
+/** Above this roughness lines also jitter. Every jitter becomes an anchor, so a pattern gets
+ *  this many between all its lines: dense patterns space them further apart. */
+const JITTER_FROM = 0.6;
+const JITTER_BUDGET = 1100;
+/** Weight variation: the shortest stretch of line worth its own width (px). */
+const MIN_WIDTH_STRETCH = 24;
 
 /** Widths written in the generators (strokeWidthOverride, dots, arrowheads) are sized for this weight. */
 export const BASE_STROKE_WEIGHT = 1.4;
@@ -40,7 +48,8 @@ function knockoutGapHalf(strokeWeight) {
 
 export function runFinishPipeline(scene, finishControls = {}, options = {}) {
   if (options.skipKnockout) {
-    return runStylePass(scene, finishControls);
+    const styled = runStylePass(scene, finishControls);
+    return { ...styled, paths: styled.paths.flatMap((p) => splitByWidth(p)) };
   }
   return runKnockoutPass(scene, finishControls);
 }
@@ -69,6 +78,13 @@ export function runStylePass(scene, finishControls = {}) {
   const isClean = roughness <= 0.01 && lineBreaks <= 0.01;
   const seenSignatures = new Set();
   const reach = overshoot;
+  if (roughness > JITTER_FROM) {
+    const samples = scene.paths.reduce((sum, p) => {
+      const len = elementLength(p);
+      return sum + len / sampleStep(len);
+    }, 0);
+    finishControls = { ...finishControls, jitterSpacing: Math.max(1, samples / JITTER_BUDGET) };
+  }
 
   // Arrows anchored to a path end follow that end when Reach extends it
   const anchoredPaths = new Set(outputArrows.filter(a => a.anchor).map(a => a.anchor.path));
@@ -121,12 +137,13 @@ export function runStylePass(scene, finishControls = {}) {
         continue;
       }
 
-      // If roughness/lineBreaks/weightVariation is active, sample to polyline
+      // If roughness/lineBreaks/weightVariation is active, sample to polyline. Finely: the curve
+      // fit would otherwise follow the facets of a coarse polygon and spend anchors on them
       const pts = el.kind === 'circle'
-        ? sampleArc(el.cx, el.cy, el.r, 0, Math.PI * 2, 72)
+        ? sampleArc(el.cx, el.cy, el.r, 0, Math.PI * 2, 240)
         : el.kind === 'ellipse'
-          ? sampleEllipse(el.cx, el.cy, el.rx, el.ry, el.rotation || 0, 0, Math.PI * 2, 72)
-          : sampleEllipse(el.cx, el.cy, el.rx, el.ry, el.rotation || 0, el.startAngle, el.endAngle, 48);
+          ? sampleEllipse(el.cx, el.cy, el.rx, el.ry, el.rotation || 0, 0, Math.PI * 2, 240)
+          : sampleEllipse(el.cx, el.cy, el.rx, el.ry, el.rotation || 0, el.startAngle, el.endAngle, 160);
 
       processPolylineElement(
         { ...el, kind: 'polyline', points: pts, allowOvershoot: false },
@@ -199,7 +216,8 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
     roughness = 0,
     lineBreaks = 0,
     weightVariation = 0,
-    overshoot = 0
+    overshoot = 0,
+    jitterSpacing = 1
   } = finishControls;
 
   const prng = createPRNG(el.seed || 12345);
@@ -244,7 +262,7 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
 
   // Clean curved path -> Eager Schneider cubic Bézier fitting (ε = 0.15px)
   if (roughness <= 0.01 && lineBreaks <= 0.01 && weightVariation <= 0.05) {
-    const segments = fitCubicBeziers(pts, el.fitTolerance || 0.15, el.isClosed);
+    const segments = fitCubicBeziers(pts, el.fitTolerance || FIT_TOLERANCE, el.isClosed);
     if (segments.length === 0) return result;
 
     if (el.taper) {
@@ -269,11 +287,16 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
   }
 
   // Roughness / LineBreaks / WeightVariation path (user-adjusted only)
-  const step = Math.max(6, Math.min(18, totalPolylineLength(pts) / 120));
-  let resampled = resamplePolyline(pts, step);
+  const step = sampleStep(totalPolylineLength(pts));
+  const isLoop = el.isClosed && pts.length > 2;
+  if (isLoop && Vec2.dist(pts[0], pts[pts.length - 1]) > EPS) pts = pts.concat([pts[0]]);
+  const resampled = cleanZeroLengthPoints(resamplePolyline(pts, step));
   if (resampled.length < 2) return result;
+  if (isLoop) closeLoop(resampled, step);
 
-  let subPaths = [resampled];
+  // Roughen the whole line before breaking it, so a loop still meets itself
+  const line = applyRoughnessSinglePass(resampled, roughness, noise, prng, jitterSpacing, isLoop);
+  let subPaths = [line];
   if (lineBreaks > 0.01 && el.allowBreak) {
     subPaths = subPaths.flatMap(sp => applyLineBreaks(sp, lineBreaks, prng));
   }
@@ -281,26 +304,30 @@ function processPolylineElement(el, finishControls, tierWidth, tierOpacity, dash
   for (const sub of subPaths) {
     const cleaned = cleanZeroLengthPoints(sub);
     if (cleaned.length < 2) continue;
-    const displaced = applyRoughnessSinglePass(cleaned, roughness, noise, prng);
     const isContinuousClosed = el.isClosed && subPaths.length === 1;
+    const tolerance = roughness > 0.01 ? ROUGH_FIT_TOLERANCE : FIT_TOLERANCE;
+    const segments = fitCubicBeziers(cleaned, tolerance, isContinuousClosed);
+    if (segments.length === 0) continue;
 
-    if (weightVariation <= 0.05) {
-      let d = catmullRomToBeziers(displaced);
-      if (isContinuousClosed && !d.endsWith('Z')) d += ' Z';
-      outputPaths.push({
-        kind: 'raw_d',
-        d,
-        role: el.role,
-        visibility: el.visibility,
-        zPriority: el.zPriority,
-        allowKnockout: el.allowKnockout,
-        strokeWidth: tierWidth,
-        opacity: tierOpacity,
-        dashArray
-      });
-    } else {
-      emitChunkedWeightVariation(displaced, el, tierWidth, weightVariation, dashArray, isContinuousClosed, outputPaths, tierOpacity);
-    }
+    outputPaths.push({
+      kind: 'beziers',
+      segments,
+      isClosed: isContinuousClosed,
+      role: el.role,
+      visibility: el.visibility,
+      zPriority: el.zPriority,
+      allowKnockout: el.allowKnockout,
+      respectHalos: el.respectHalos,
+      strokeWidth: tierWidth,
+      opacity: tierOpacity,
+      dashArray,
+      widths: weightVariation > 0.05
+        ? widthProfile(cleaned, tierWidth, weightVariation, el.isClosed, {
+            from: line.indexOf(cleaned[0]) / (line.length - 1),
+            to: line.lastIndexOf(cleaned[cleaned.length - 1]) / (line.length - 1)
+          })
+        : null
+    });
   }
   return result;
 }
@@ -418,7 +445,7 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
   // Separate foreground (zPriority >= 7) vs background (zPriority < 7)
   const fgElements = styled.paths.filter(p => (p.zPriority ?? 0) >= 7);
   if (fgElements.length === 0 && halos.length === 0) {
-    return styled;
+    return { ...styled, paths: styled.paths.flatMap((p) => splitByWidth(p)) };
   }
 
   // Build 20x20 spatial hash of foreground flattened segments
@@ -460,18 +487,13 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
     const needsHalos = halos.length > 0 && el.respectHalos;
 
     if (!isBg && !needsHalos) {
-      finalPaths.push(el);
-      continue;
-    }
-
-    if (el.kind === 'raw_d') {
-      finalPaths.push(el);
+      finalPaths.push(...splitByWidth(el));
       continue;
     }
 
     const flat = flattenStyledElement(el, 3.5);
     if (flat.length < 2) {
-      finalPaths.push(el);
+      finalPaths.push(...splitByWidth(el));
       continue;
     }
 
@@ -481,7 +503,7 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
     }
     const totalLen = cum[cum.length - 1];
     if (totalLen < 2) {
-      finalPaths.push(el);
+      finalPaths.push(...splitByWidth(el));
       continue;
     }
 
@@ -530,7 +552,7 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
     }
 
     if (gapIntervals.length === 0) {
-      finalPaths.push(el);
+      finalPaths.push(...splitByWidth(el));
       continue;
     }
 
@@ -562,6 +584,8 @@ export function runKnockoutPass(baseScene, finishControls = {}) {
           isClosed: false
         });
       }
+    } else if (el.widths) {
+      finalPaths.push(...splitByWidth(el, keepIntervals));
     } else if (el.kind === 'beziers') {
       for (const iv of keepIntervals) {
         const subSegs = sliceBeziersByArcLength(el.segments, flat, cum, iv.start, iv.end);
@@ -814,6 +838,18 @@ function cleanZeroLengthPoints(points) {
   return res;
 }
 
+/** Spacing of the samples a textured line is drawn through. */
+function sampleStep(length) {
+  return Math.max(6, Math.min(18, length / 120));
+}
+
+function elementLength(el) {
+  if (el.kind === 'circle') return 2 * Math.PI * el.r;
+  if (el.kind === 'ellipse') return Math.PI * (el.rx + el.ry);
+  if (el.kind === 'arc') return Math.abs(el.endAngle - el.startAngle) * (el.rx + el.ry) / 2;
+  return el.points ? totalPolylineLength(el.points) : 0;
+}
+
 function totalPolylineLength(points) {
   let len = 0;
   for (let i = 0; i < points.length - 1; i++) len += Vec2.dist(points[i], points[i + 1]);
@@ -1032,46 +1068,90 @@ function applyLineBreaks(points, breakAmount, prng) {
   return subPaths.length > 0 ? subPaths : [points];
 }
 
-function applyRoughnessSinglePass(points, roughness, noise, prng) {
-  if (roughness <= 0.01) return points;
-  const n = points.length;
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const p = points[i];
-    const tx = i === 0 ? points[1].x - p.x : i === n - 1 ? p.x - points[n - 2].x : points[i + 1].x - points[i - 1].x;
-    const ty = i === 0 ? points[1].y - p.y : i === n - 1 ? p.y - points[n - 2].y : points[i + 1].y - points[i - 1].y;
-    const len = Math.hypot(tx, ty);
-    const nx = len === 0 ? 0 : -ty / len;
-    const ny = len === 0 ? 0 : tx / len;
-    const smoothDisp = noise.noise1D(i * 0.08) * 3.5 * roughness;
-    const jitter = roughness > 0.6 ? prng.range(-1.2, 1.2) * ((roughness - 0.6) / 0.4) : 0;
-    const disp = smoothDisp + jitter;
-    out.push({ x: p.x + nx * disp, y: p.y + ny * disp });
-  }
-  return out;
+/** Makes the last sample of a closed line land exactly on its first. */
+function closeLoop(samples, step) {
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  if (samples.length > 3 && Vec2.dist(first, last) < step * 0.5) samples.pop();
+  samples.push({ x: first.x, y: first.y });
 }
 
-function emitChunkedWeightVariation(points, el, baseWidth, weightVariation, dashArray, isContinuousClosed, outputPaths, opacity) {
-  const chunkCount = Math.min(points.length - 1, Math.round(4 + weightVariation * 6));
-  const ptsPerChunk = Math.max(2, Math.floor(points.length / chunkCount));
-  for (let c = 0; c < chunkCount; c++) {
-    const startIdx = c * ptsPerChunk;
-    const endIdx = c === chunkCount - 1 ? points.length : Math.min(points.length, (c + 1) * ptsPerChunk + 1);
-    const chunkPts = points.slice(startIdx, endIdx);
-    if (chunkPts.length < 2) continue;
-    const t = (c + 0.5) / chunkCount;
-    const taper = isContinuousClosed ? Math.cos(t * Math.PI * 2) * 0.35 : Math.sin(t * Math.PI) * 0.55 - 0.15;
-    const chunkWidth = Math.max(0.45, baseWidth * (1 + taper * weightVariation));
-    outputPaths.push({
-      kind: 'raw_d',
-      d: catmullRomToBeziers(chunkPts),
-      role: el.role,
-      visibility: el.visibility,
-      zPriority: el.zPriority,
-      allowKnockout: el.allowKnockout,
-      strokeWidth: chunkWidth,
-      opacity,
-      dashArray
-    });
-  }
+/** Share of a closed line over which its wobble eases back to where it started. */
+const LOOP_BLEND = 0.15;
+
+/** @param {number} jitterSpacing samples between two jitters (the line eases from one to the next) */
+function applyRoughnessSinglePass(points, roughness, noise, prng, jitterSpacing = 1, isLoop = false) {
+  if (roughness <= 0.01) return points;
+  const n = points.length;
+  // Jitters set further apart are larger, so dense patterns still look as rough
+  const jitterAmount = roughness > JITTER_FROM
+    ? ((roughness - JITTER_FROM) / (1 - JITTER_FROM)) * Math.min(2.5, Math.sqrt(jitterSpacing))
+    : 0;
+  const jitters = [];
+  const jitterAt = (i) => {
+    if (!jitterAmount) return 0;
+    const at = i / jitterSpacing;
+    const k = Math.floor(at);
+    while (jitters.length < k + 2) jitters.push(prng.range(-1.2, 1.2));
+    const t = at - k;
+    return (jitters[k] + (jitters[k + 1] - jitters[k]) * t * t * (3 - 2 * t)) * jitterAmount;
+  };
+  const wobble = (i) => noise.noise1D(i * 0.08) * 3.5 * roughness + jitterAt(i);
+  const start = wobble(0);
+  const blendFrom = (n - 1) * (1 - LOOP_BLEND);
+
+  return points.map((p, i) => {
+    // On a loop the first and last sample are the same point, with the same neighbours
+    const before = points[i > 0 ? i - 1 : isLoop ? n - 2 : 0];
+    const after = points[i < n - 1 ? i + 1 : isLoop ? 1 : n - 1];
+    const tx = after.x - before.x;
+    const ty = after.y - before.y;
+    const len = Math.hypot(tx, ty) || 1;
+    let disp = wobble(i);
+    if (isLoop && i > blendFrom) {
+      const t = (i - blendFrom) / (n - 1 - blendFrom);
+      disp += (start - disp) * t * t * (3 - 2 * t);
+    }
+    return { x: p.x - (ty / len) * disp, y: p.y + (tx / len) * disp };
+  });
+}
+
+/**
+ * Stroke widths for Weight variation, one per equal stretch of `points`. The swell runs along the
+ * whole line: a piece left by line breaks (from–to, 0–1) takes its share of it.
+ */
+function widthProfile(points, baseWidth, weightVariation, isClosed, { from = 0, to = 1 } = {}) {
+  const share = Math.max(0, to - from);
+  const wanted = Math.ceil(Math.round(4 + weightVariation * 6) * share);
+  const count = Math.max(1, Math.min(Math.floor(totalPolylineLength(points) / MIN_WIDTH_STRETCH), wanted));
+  return Array.from({ length: count }, (_, c) => {
+    const t = from + share * (c + 0.5) / count;
+    const taper = isClosed ? Math.cos(t * Math.PI * 2) * 0.35 : Math.sin(t * Math.PI) * 0.55 - 0.15;
+    return Math.max(0.45, baseWidth * (1 + taper * weightVariation));
+  });
+}
+
+/**
+ * Splits a line with a width profile into one path per width (a vector stroke has one weight).
+ * Runs last and on the whole line, so a crossing gap near a join is cut from both sides of it.
+ * @param {{start: number, end: number}[]|null} keep stretches left standing by crossing gaps
+ */
+function splitByWidth(el, keep = null) {
+  if (!el.widths) return [el];
+  const { widths, ...base } = el;
+  const flat = flattenBezierSegments(el.segments, 3.5);
+  const cum = [0];
+  for (let i = 1; i < flat.length; i++) cum.push(cum[i - 1] + Vec2.dist(flat[i - 1], flat[i]));
+  const total = cum[cum.length - 1];
+  const step = total / widths.length;
+  const out = [];
+  widths.forEach((strokeWidth, i) => {
+    for (const iv of keep || [{ start: 0, end: total }]) {
+      const start = Math.max(iv.start, i * step);
+      const end = Math.min(iv.end, i === widths.length - 1 ? total : (i + 1) * step);
+      const segments = sliceBeziersByArcLength(el.segments, flat, cum, start, end);
+      if (segments.length) out.push({ ...base, segments, isClosed: false, strokeWidth });
+    }
+  });
+  return out;
 }

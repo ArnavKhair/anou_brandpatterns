@@ -24,7 +24,7 @@ Seeded procedural geometry, not an image model. Every pattern is a family + seed
 
 - Used inside Figma Desktop on the team's brand files (e.g. the "Brand Deliverables" file, which has a "Pattern Plugin" page).
 - Core loop: press Next (or Space) to flip through generated patterns, stop on one, adjust finish and composition controls, then Insert onto the canvas or into a selected frame.
-- Selecting a previously inserted pattern loads its settings back into the plugin; "Replace selected" updates it in place, keeping position, size and rotation.
+- Selecting a previously inserted pattern loads its settings back into the plugin; "Replace selected" updates it in place, keeping position, size, rotation, effects and any recoloring done on the canvas.
 - Pins (★ / S) save favorites to Figma clientStorage and teach the taste profile.
 - The web prototype (`index.html`) and `contact-sheet.html` are development and QA harnesses for the shared engine in `src/`, not products.
 
@@ -35,7 +35,8 @@ Seeded procedural geometry, not an image model. Every pattern is a family + seed
 - Finish controls (instant restyle): Rough to Clean, Line breaks, Stroke weight, Weight variation, Reach (stored as `overshoot`).
 - Runs in Figma Design and Figma Slides (patterns insert into the current slide).
 - Web app only: locks on Family, Sub-style and sliders keep them fixed across Next; picking a family by hand locks it.
-- Output: black strokes, round caps, filled dots, six named groups (`structure`, `accent`, `nodes`, `arrows`, `hidden`, `guides`), under ~3000 anchor points.
+- Click a preview to see the pattern full screen; click again for a magnifier.
+- Output: strokes in the chosen swatch color (light `#C7BDB6`, amber `#6C2B00`, dark `#6C625B`), round caps, filled dots, six named groups (`structure`, `accent`, `nodes`, `arrows`, `hidden`, `guides`), under ~3000 anchor points.
 - No network access (`allowedDomains: none`); everything runs locally in the plugin.
 - Plugin UI source lives in `figma-plugin/src/` and is built with esbuild to `figma-plugin/dist/`.
 - Open: the user is designing a rudimentary version of the plugin UI in Figma and will hand it off for implementation; the current UI is provisional until then.

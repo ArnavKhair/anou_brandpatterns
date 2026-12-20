@@ -5,13 +5,14 @@
  * Only controls that visibly change the current pattern are shown: composition
  * controls come from LIVE_CONTROLS per family/sub-style, finish controls always apply.
  * Saved and Pre-Selected preview their patterns in their own tab with the same preview
- * card as the Generator.
+ * card as the Generator. Clicking any preview opens it full screen (Viewer), where another click
+ * turns on a magnifier.
  *
  * History keeps the last 5 patterns. Back/Next and the page dots move through them; Next only
  * makes a new pattern from the newest one, and control changes edit the current slot in place.
  *
- * Patterns made by an older engine version show their original artwork (design.original) until a
- * control is changed; only then are they redrawn.
+ * Patterns the current engine would draw differently show their original artwork (design.original)
+ * until a control is changed; only then are they redrawn.
  *
  * Saved patterns are frozen: the finished SVG is stored when you press Save and shown from then
  * on, so later generator changes never alter them. They're grouped by save date and can be
@@ -20,7 +21,7 @@
  */
 
 import { createPRNG } from '../../../src/math.js';
-import { ENGINE_VERSION, GENERATOR_FAMILIES, COMPOSITION_CONTROLS, LAYOUTS, generateScene, getLiveControls, getStepPoints, normalizeLayout, normalizeSubMode, normalizeFoci } from '../../../src/generators/index.js';
+import { ENGINE_VERSION, GENERATOR_FAMILIES, COMPOSITION_CONTROLS, LAYOUTS, drawsAsMade, generateScene, getLiveControls, getStepPoints, normalizeLayout, normalizeSubMode, normalizeFoci } from '../../../src/generators/index.js';
 import { runFinishPipeline } from '../../../src/finish-pipeline.js';
 import { writeSVG } from '../../../src/svg-writer.js';
 import { TasteProfileManager } from '../../../src/taste-profile.js';
@@ -57,7 +58,7 @@ const ICONS = {
 
 /** Pattern colors per theme (Anou palette). `stroke` is also the inserted vector color. */
 const THEMES = {
-  light: { bg: '#F6F5F5', stroke: '#DDD5CF' },
+  light: { bg: '#F6F5F5', stroke: '#C7BDB6' },
   amber: { bg: '#B05215', stroke: '#6C2B00' },
   dark: { bg: '#3F3733', stroke: '#6C625B' }
 };
@@ -66,6 +67,7 @@ const THEMES = {
 const MAX_HISTORY = 5;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const PREVIEW_COLOR = 'currentColor';
+const LENS_ZOOM = 3;
 const DEFAULTS = { strokeWeight: 1.4, roughness: 0, lineBreaks: 0, weightVariation: 0, overshoot: 0 };
 const CONTROL_LABELS = { complexity: 'Complexity', symmetry: 'Symmetry', focus: 'Focus', annotations: 'Annotations' };
 const FINISH_TAGS = [
@@ -105,17 +107,35 @@ function listWords(words) {
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
-/** The themed preview card used by every tab. */
+/** The themed preview card used by every tab. Clicking it (or Enter) opens it full screen. */
 class PreviewPane {
-  constructor(el) {
+  constructor(el, viewer) {
     this.el = el;
+    this.viewer = viewer;
+    this.svg = '';
     this.art = el.querySelector('.preview-art');
     this.chip = el.querySelector('.preview-chip');
+    el.addEventListener('click', () => this.open());
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      // The Generator uses Space for Next everywhere, so there only Enter opens
+      if (e.key === ' ' && el.id === 'preview') return;
+      e.preventDefault();
+      this.open();
+    });
+  }
+
+  open() {
+    if (this.svg) this.viewer.open(this);
   }
 
   show(svg, chip = null) {
+    this.svg = svg;
     this.art.innerHTML = svg;
     this.el.classList.toggle('has-art', !!svg);
+    this.el.tabIndex = svg ? 0 : -1;
+    this.el.setAttribute('aria-disabled', String(!svg));
+    this.viewer.refresh(this);
     this.setChip(chip);
   }
 
@@ -126,6 +146,123 @@ class PreviewPane {
   setChip(text) {
     this.chip.textContent = text || '';
     this.chip.classList.toggle('hidden', !text);
+  }
+}
+
+/**
+ * Full-screen preview: only the square, the pattern and an X, in a taller plugin window.
+ * Clicking the pattern turns the magnifier on and off. Esc steps back: magnifier, then full screen.
+ */
+class Viewer {
+  constructor() {
+    const $ = (id) => document.getElementById(id);
+    this.el = $('viewer');
+    this.art = $('viewer-art');
+    this.lens = $('viewer-lens');
+    this.lensArt = this.lens.querySelector('.lens-art');
+    this.app = document.querySelector('.app');
+    this.pane = null;
+    this.magnifying = false;
+    /** Where the lens looks, as a share of the square. */
+    this.at = { x: 0.5, y: 0.5 };
+
+    $('viewer-close').addEventListener('click', () => this.close());
+    this.art.addEventListener('click', (e) => {
+      // A click from the keyboard has no position: start in the middle
+      if (e.detail === 0) this.at = { x: 0.5, y: 0.5 };
+      else this.point(e);
+      this.magnify(!this.magnifying);
+    });
+    this.art.addEventListener('pointermove', (e) => {
+      this.point(e);
+      if (this.magnifying) this.placeLens(true);
+    });
+    this.art.addEventListener('pointerleave', () => this.lens.classList.add('hidden'));
+  }
+
+  get isOpen() {
+    return !!this.pane;
+  }
+
+  open(pane) {
+    if (this.isOpen) return;
+    this.pane = pane;
+    this.at = { x: 0.5, y: 0.5 };
+    this.refresh(pane);
+    this.el.classList.remove('hidden');
+    this.app.inert = true;
+    this.art.focus({ focusVisible: false });
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    const { el } = this.pane;
+    this.magnify(false);
+    this.pane = null;
+    this.el.classList.add('hidden');
+    this.art.innerHTML = '';
+    this.app.inert = false;
+    el.focus({ focusVisible: false });
+  }
+
+  /** Esc: leaves the magnifier first, then full screen. */
+  back() {
+    if (this.magnifying) this.magnify(false);
+    else this.close();
+  }
+
+  /** The pane's pattern changed (Next, Previous) while it is open. */
+  refresh(pane) {
+    if (!this.isOpen || pane !== this.pane) return;
+    if (!pane.svg) {
+      this.close();
+      return;
+    }
+    this.art.innerHTML = pane.svg;
+    if (this.magnifying) {
+      this.lensArt.innerHTML = pane.svg;
+      this.placeLens(!this.lens.classList.contains('hidden'));
+    }
+  }
+
+  point(e) {
+    const r = this.art.getBoundingClientRect();
+    this.at = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  }
+
+  magnify(on) {
+    this.magnifying = on;
+    this.art.setAttribute('aria-pressed', String(on));
+    this.lensArt.innerHTML = on ? this.pane.svg : '';
+    this.placeLens(on);
+  }
+
+  /**
+   * The lens is a second copy of the SVG whose viewBox is just the part under it, so the browser
+   * draws only what shows, as sharp vectors.
+   */
+  placeLens(visible) {
+    this.lens.classList.toggle('hidden', !visible);
+    const source = this.art.querySelector('svg');
+    const copy = this.lensArt.querySelector('svg');
+    if (!visible || !source || !copy) return;
+    const r = this.art.getBoundingClientRect();
+    const x = this.at.x * r.width;
+    const y = this.at.y * r.height;
+    const size = this.lens.clientWidth;
+    this.lens.style.transform = `translate(${r.left + x - this.lens.offsetWidth / 2}px, ${r.top + y - this.lens.offsetHeight / 2}px)`;
+
+    // Window pixels to the SVG's own units, whatever its size and aspect
+    const ctm = source.getScreenCTM();
+    const at = new DOMPoint(r.left + x, r.top + y).matrixTransform(ctm.inverse());
+    const w = size / LENS_ZOOM / ctm.a;
+    const h = size / LENS_ZOOM / ctm.d;
+    copy.setAttribute('preserveAspectRatio', 'none');
+    copy.setAttribute('viewBox', `${at.x - w / 2} ${at.y - h / 2} ${w} ${h}`);
+
+    // Near an edge, stop where the square stops (Reach draws past it)
+    const edge = (room) => `${Math.max(0, size / 2 - room * LENS_ZOOM)}px`;
+    this.lensArt.style.clipPath = `inset(${edge(y)} ${edge(r.width - x)} ${edge(r.height - y)} ${edge(x)})`;
   }
 }
 
@@ -145,6 +282,8 @@ class PluginApp {
     this.theme = 'light';
     this.knockoutTimer = null;
     this.editingSelection = false;
+    /** A swatch was clicked since the canvas pattern was selected: Replace uses it. */
+    this.pickedTheme = false;
     this.started = false;
     this.activeTab = 'generator';
 
@@ -160,6 +299,7 @@ class PluginApp {
   // ---------- Setup ----------
 
   initDOM() {
+    this.viewer = new Viewer();
     const $ = (id) => document.getElementById(id);
     const library = (id) => {
       const panel = $(id);
@@ -170,7 +310,7 @@ class PluginApp {
         insertBtn: panel.querySelector('[data-role="insert"]'),
         copyBtn: panel.querySelector('[data-role="copy"]'),
         downloadBtn: panel.querySelector('[data-role="download"]'),
-        pane: new PreviewPane(panel.querySelector('.preview.front')),
+        pane: new PreviewPane(panel.querySelector('.preview.front'), this.viewer),
         selected: null
       };
     };
@@ -198,9 +338,13 @@ class PluginApp {
       nextBtn: $('next-btn'),
       dots: $('page-dots'),
 
-      resetProfileBtn: $('reset-profile-btn')
+      resetProfileBtn: $('reset-profile-btn'),
+      resetConfirm: $('reset-confirm'),
+      resetQuestion: $('reset-question'),
+      resetYesBtn: $('reset-yes-btn'),
+      resetNoBtn: $('reset-no-btn')
     };
-    this.pane = new PreviewPane($('preview'));
+    this.pane = new PreviewPane($('preview'), this.viewer);
     this.saved = library('panel-saved');
     this.preselected = library('panel-preselected');
   }
@@ -276,7 +420,10 @@ class PluginApp {
     this.saved.downloadBtn.addEventListener('click', () => this.downloadSaved(this.saved.selected));
     this.preselected.insertBtn.addEventListener('click', () => this.insertSelectedPreset());
 
-    d.swatches.forEach((sw) => sw.addEventListener('click', () => this.setTheme(sw.dataset.theme)));
+    d.swatches.forEach((sw) => sw.addEventListener('click', () => {
+      this.pickedTheme = true;
+      this.setTheme(sw.dataset.theme);
+    }));
 
     d.annotationsCheck.addEventListener('change', () => {
       this.currentDesign.controls.annotations = d.annotationsCheck.checked;
@@ -287,18 +434,27 @@ class PluginApp {
       this.syncSaveButton();
     });
 
-    d.resetProfileBtn.addEventListener('click', () => {
-      if (confirm('Reset your taste profile? This removes every saved pattern from this plugin. Download any you want to keep first.')) {
-        this.tasteProfile.resetProfile();
-        this.snapshots = {};
-        post({ type: 'clear-snapshots' });
-        this.renderSaved();
-        this.syncSaveButton();
-        post({ type: 'notify', message: 'Taste profile reset' });
-      }
+    // Asked in the panel: plugin windows can block the browser's own confirm()
+    d.resetProfileBtn.addEventListener('click', () => this.askReset(true));
+    d.resetNoBtn.addEventListener('click', () => {
+      this.askReset(false);
+      d.resetProfileBtn.focus();
+    });
+    d.resetYesBtn.addEventListener('click', () => {
+      this.tasteProfile.resetProfile();
+      this.snapshots = {};
+      post({ type: 'clear-snapshots' });
+      this.renderSaved();
+      this.syncSaveButton();
+      post({ type: 'notify', message: 'Taste profile reset' });
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.viewer.isOpen) {
+        e.preventDefault();
+        this.viewer.back();
+        return;
+      }
       if (this.activeTab !== 'generator' || e.metaKey || e.ctrlKey || e.altKey) return;
       // Shortcuts keep working after a button is clicked (Enter still presses a focused button).
       // A focused checkbox keeps Space, its only key.
@@ -319,6 +475,16 @@ class PluginApp {
       const msg = event.data && event.data.pluginMessage;
       if (msg) this.onPluginMessage(msg);
     });
+  }
+
+  /** Swaps the reset button for a question, or back. */
+  askReset(asking) {
+    const d = this.dom;
+    const own = this.tasteProfile.savedDesigns.length;
+    d.resetQuestion.textContent = `Remove ${own === 1 ? 'your saved pattern' : `all ${own} saved patterns`}? Download any you want to keep first.`;
+    d.resetConfirm.classList.toggle('hidden', !asking);
+    d.resetProfileBtn.classList.toggle('hidden', asking || own === 0);
+    if (asking) d.resetNoBtn.focus();
   }
 
   showTab(name) {
@@ -343,6 +509,7 @@ class PluginApp {
     if (!THEMES[theme]) return;
     this.theme = theme;
     this.dom.app.dataset.theme = theme;
+    this.viewer.el.dataset.theme = theme;
     this.dom.swatches.forEach((sw) => {
       const on = sw.dataset.theme === theme;
       sw.classList.toggle('active', on);
@@ -361,6 +528,11 @@ class PluginApp {
       this.start();
     } else if (msg.type === 'selection-atom') {
       this.start();
+      // Just inserted from Saved: stay there, with the Generator as it was
+      if (msg.own && this.activeTab !== 'generator') {
+        this.setEditing(false);
+        return;
+      }
       this.loadFromSelection(msg.state, msg.original);
     } else if (msg.type === 'selection-none') {
       this.setEditing(false);
@@ -377,6 +549,8 @@ class PluginApp {
     if (!state || !state.family) return;
     const family = GENERATOR_FAMILIES[state.family] ? state.family : 'rosettes';
     const design = this.cleanDesign({ family, seed: state.seed, controls: state.controls || {}, engine: state.engine });
+    this.viewer.close();
+    this.pickedTheme = false;
     if (original && design.engine !== ENGINE_VERSION) design.original = recolorSVG(original, PREVIEW_COLOR);
     else design.engine = ENGINE_VERSION;
     if (state.theme) this.setTheme(state.theme);
@@ -394,7 +568,8 @@ class PluginApp {
     return {
       family,
       seed,
-      engine: engine || 1,
+      // Older patterns that still draw the same count as current
+      engine: drawsAsMade(engine, controls) ? ENGINE_VERSION : engine || 1,
       controls: {
         subMode: normalizeSubMode(family, controls.subMode),
         complexity: controls.complexity ?? 0.5,
@@ -614,7 +789,7 @@ class PluginApp {
     if (!d) return null;
     const keys = ['complexity', 'symmetry', 'focus', 'strokeWeight', 'weightVariation', 'roughness', 'lineBreaks', 'overshoot'];
     return this.tasteProfile.savedDesigns.find((f) =>
-      f.family === d.family && f.seed === d.seed && (f.engine || 1) === (d.engine || 1) &&
+      f.family === d.family && f.seed === d.seed && (drawsAsMade(f.engine, f) ? ENGINE_VERSION : f.engine || 1) === (d.engine || 1) &&
       normalizeSubMode(f.family, f.subMode) === d.controls.subMode &&
       normalizeLayout(f.layout) === normalizeLayout(d.controls.layout) &&
       normalizeFoci(f.foci) === normalizeFoci(d.controls.foci) &&
@@ -713,6 +888,7 @@ class PluginApp {
     if (!design) return;
     post({
       type,
+      recolor: this.pickedTheme,
       ...this.exportPattern(design),
       name: `Anou / ${this.patternLabel(design)}`,
       state: { family: design.family, seed: design.seed, controls: design.controls, theme: this.theme, engine: design.engine }
@@ -823,7 +999,7 @@ class PluginApp {
     const own = this.tasteProfile.savedDesigns.length;
     this.dom.savedCount.textContent = entries.length ? String(entries.length) : '';
     lib.empty.classList.toggle('hidden', entries.length > 0);
-    this.dom.resetProfileBtn.classList.toggle('hidden', own === 0);
+    this.askReset(false);
     lib.grid.innerHTML = '';
 
     // One section per save date, newest first

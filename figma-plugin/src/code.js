@@ -4,8 +4,10 @@
  * - Inserts generated SVGs as vector layers (named groups kept intact)
  * - Stores each pattern's generator state (incl. color theme) on the node (pluginData)
  *   so selecting it later reloads its settings in the UI and enables "Replace selected"
- * - Patterns made by an older engine version are sent to the UI as they look on the canvas, so
- *   selecting one never redraws it
+ * - Patterns the current engine would draw differently are sent to the UI as they look on the
+ *   canvas, so selecting one never redraws it
+ * - Replacing keeps what was done to the old pattern on the canvas: colors, effects, position
+ * - Every insert and replace is its own undo step
  * - Inserts pre-selected reference SVGs (no generator state, never replaced)
  * - Persists the personal taste profile (saved patterns) in figma.clientStorage
  * - Keeps a frozen SVG snapshot of every saved pattern (one clientStorage key each), so later
@@ -13,7 +15,7 @@
  * - Runs in Figma Design and Figma Slides (in Slides, patterns go inside a slide)
  */
 
-import { ENGINE_VERSION } from '../../src/generators/index.js';
+import { drawsAsMade } from '../../src/generators/index.js';
 
 const PROFILE_KEY = 'atom_taste_profile';
 const SNAPSHOT_PREFIX = 'atom_saved_svg:';
@@ -28,7 +30,18 @@ const IS_SLIDES = figma.editorType === 'slides';
 /** In Slides a pattern dropped into an empty slide fills this share of the slide's shorter side. */
 const SLIDE_FIT = 0.6;
 
-figma.showUI(__html__, { width: 756, height: 485, themeColors: false, title: 'Anou Pattern Generator' });
+const WINDOW = { width: 756, height: 485 };
+
+/** Layer groups written by src/svg-writer.js. */
+const PATTERN_GROUPS = ['secondary-detail', 'back-faces-dotted', 'primary-structure', 'accent', 'nodes-and-markers', 'annotations'];
+/** Every color the plugin has ever inserted (#DDD5CF was light before gray 40): not a recolor. */
+const PLUGIN_COLORS = ['#DDD5CF', '#C7BDB6', '#6C2B00', '#6C625B'];
+const PLUGIN_NAME = /^Anou( \/ | Pattern$)/;
+
+/** The pattern the plugin itself just put on the canvas and selected. */
+let ownInsertId = null;
+
+figma.showUI(__html__, { ...WINDOW, themeColors: false, title: 'Anou Pattern Generator' });
 
 async function init() {
   let profile = null;
@@ -102,10 +115,11 @@ function selectedAtomNode() {
 
 async function postSelection() {
   const node = selectedAtomNode();
+  if (!node || node.id !== ownInsertId) ownInsertId = null;
   if (node) {
     const state = readAtomState(node);
     let original = null;
-    if ((state.engine || 1) !== ENGINE_VERSION) {
+    if (!drawsAsMade(state.engine, state.controls)) {
       try {
         original = await node.exportAsync({ format: 'SVG_STRING' });
       } catch (e) {
@@ -115,7 +129,7 @@ async function postSelection() {
       const now = selectedAtomNode();
       if (!now || now.id !== node.id) return;
     }
-    figma.ui.postMessage({ type: 'selection-atom', state, name: node.name, original });
+    figma.ui.postMessage({ type: 'selection-atom', state, name: node.name, original, own: node.id === ownInsertId });
   } else {
     figma.ui.postMessage({ type: 'selection-none' });
   }
@@ -164,6 +178,10 @@ function currentSlide() {
   return null;
 }
 
+function hasAutoLayout(node) {
+  return 'layoutMode' in node && node.layoutMode !== 'NONE';
+}
+
 function fitInto(node, target, msg, share = 1) {
   // rescale (not resize) so stroke weights scale with the artwork and match the preview
   // Generated patterns share a square CANVAS_SIZE; pre-selected SVGs come in any size and aspect, so fit them by their own bounds
@@ -174,6 +192,8 @@ function fitInto(node, target, msg, share = 1) {
     : Math.min(target.width / fig.width, target.height / fig.height) * FIGURE_SHARE * share;
   node.rescale(scale);
   target.appendChild(node);
+  // Out of the auto-layout flow, so the frame's own content doesn't move
+  if (hasAutoLayout(target)) node.layoutPositioning = 'ABSOLUTE';
   node.x = (target.width - node.width) / 2;
   node.y = (target.height - node.height) / 2;
 }
@@ -197,30 +217,128 @@ function insertPattern(msg) {
     figma.viewport.scrollAndZoomIntoView([node]);
   }
 
-  figma.currentPage.selection = [node];
+  selectOwn(node);
   figma.notify(`Inserted ${node.name}`);
 }
 
-function replacePattern(msg) {
+/** Selects a pattern the plugin just made and closes the undo step, so one undo removes just it. */
+function selectOwn(node) {
+  ownInsertId = node.id;
+  figma.currentPage.selection = [node];
+  figma.commitUndo();
+}
+
+/** Calls fn(shape, groupName) for every shape in a pattern. */
+function eachShape(node, fn, group = null) {
+  for (const child of node.children) {
+    const name = PATTERN_GROUPS.includes(child.name) ? child.name : group;
+    if ('children' in child) eachShape(child, fn, name);
+    else fn(child, name);
+  }
+}
+
+/** What colors a shape: its stroke, or its fill if it has none (dots, filled arrowheads). */
+function shapeColor(shape) {
+  if (Array.isArray(shape.strokes) && shape.strokes.length) {
+    return { paints: shape.strokes, styleId: shape.strokeStyleId };
+  }
+  if (Array.isArray(shape.fills) && shape.fills.length) {
+    return { paints: shape.fills, styleId: shape.fillStyleId };
+  }
+  return null;
+}
+
+const toHex = (c) => `#${[c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+
+/** Still the plain color the plugin gave it: no style, variable, gradient, opacity or new color. */
+function isPluginColor({ paints, styleId }) {
+  const p = paints[0];
+  return !styleId && paints.length === 1 && p.type === 'SOLID' && p.visible !== false && (p.opacity === undefined || p.opacity === 1) &&
+    !(p.boundVariables && p.boundVariables.color) && PLUGIN_COLORS.includes(toHex(p.color));
+}
+
+/** The main color of each group that was recolored on the canvas: { [group]: { paints, styleId } } */
+function canvasColors(node) {
+  const tally = {};
+  eachShape(node, (shape, group) => {
+    const color = shapeColor(shape);
+    if (!color) return;
+    const key = JSON.stringify([color.paints, color.styleId || '']);
+    const seen = tally[group] || (tally[group] = {});
+    if (!seen[key]) seen[key] = { color, count: 0 };
+    seen[key].count++;
+  });
+  const out = {};
+  let uniform = null;
+  let first = true;
+  for (const group of Object.keys(tally)) {
+    const main = Object.entries(tally[group]).sort((a, b) => b[1].count - a[1].count)[0];
+    if (!isPluginColor(main[1].color)) out[group] = main[1].color;
+    if (first) uniform = { key: main[0], color: main[1].color };
+    else if (uniform && uniform.key !== main[0]) uniform = null;
+    first = false;
+  }
+  // One color throughout also goes to groups the old pattern didn't have
+  if (uniform && !isPluginColor(uniform.color)) out.other = uniform.color;
+  return out;
+}
+
+async function applyColors(node, colors) {
+  const jobs = [];
+  eachShape(node, (shape, group) => {
+    const color = colors[group] || colors.other;
+    if (color) jobs.push([shape, color]);
+  });
+  for (const [shape, { paints, styleId }] of jobs) {
+    for (const side of ['stroke', 'fill']) {
+      const own = shape[`${side}s`];
+      if (!Array.isArray(own) || !own.length) continue;
+      shape[`${side}s`] = paints;
+      if (styleId && typeof styleId === 'string') {
+        // A style that can't be loaded (a removed library) still leaves its color behind
+        try {
+          await (side === 'stroke' ? shape.setStrokeStyleIdAsync(styleId) : shape.setFillStyleIdAsync(styleId));
+        } catch (e) { /* color already applied */ }
+      }
+    }
+  }
+}
+
+/** Copies a property; one that doesn't apply where the pattern sits must not stop the replace. */
+function keep(node, old, prop) {
+  try {
+    node[prop] = old[prop];
+  } catch (e) { /* not available here */ }
+}
+
+async function replacePattern(msg) {
   const old = selectedAtomNode();
   if (!old) {
     insertPattern(msg);
     return;
   }
   const parent = old.parent;
-  const index = parent.children.indexOf(old);
   const node = buildNode(msg);
 
   node.rescale(old.width / node.width);
-  parent.insertChild(index, node);
+  // A color picked in the plugin since selecting the pattern wins over the canvas
+  if (!msg.recolor) await applyColors(node, canvasColors(old));
+  if (old.removed) {
+    node.remove();
+    return;
+  }
+
+  parent.insertChild(parent.children.indexOf(old), node);
+  if (hasAutoLayout(parent)) node.layoutPositioning = old.layoutPositioning;
+  keep(node, old, 'constraints');
   // Same size after rescale, so copying the transform keeps position + rotation
   node.relativeTransform = old.relativeTransform;
-  if (old.locked) node.locked = true;
-  if (old.opacity !== 1) node.opacity = old.opacity;
+  for (const prop of ['fills', 'effects', 'blendMode', 'opacity', 'visible', 'locked']) keep(node, old, prop);
+  if (!PLUGIN_NAME.test(old.name)) node.name = old.name;
   old.remove();
 
-  figma.currentPage.selection = [node];
-  figma.notify(`Replaced with ${node.name}`);
+  selectOwn(node);
+  figma.notify(`Replaced with ${msg.name || node.name}`);
 }
 
 figma.on('selectionchange', postSelection);
@@ -231,7 +349,7 @@ figma.ui.onmessage = async (msg) => {
     if (msg.type === 'insert' || msg.type === 'insert-svg') {
       insertPattern(msg);
     } else if (msg.type === 'replace') {
-      replacePattern(msg);
+      await replacePattern(msg);
     } else if (msg.type === 'save-profile') {
       await figma.clientStorage.setAsync(PROFILE_KEY, msg.data);
     } else if (msg.type === 'save-snapshot') {

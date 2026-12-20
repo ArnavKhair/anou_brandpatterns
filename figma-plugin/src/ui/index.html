@@ -69,7 +69,7 @@
         <div class="stack">
           <div class="preview behind behind-2" id="behind-2" aria-hidden="true"></div>
           <div class="preview behind behind-1" id="behind-1" aria-hidden="true"></div>
-          <div class="preview front" id="preview" role="img" aria-label="Pattern preview">
+          <div class="preview front" id="preview" role="button" aria-label="Open the pattern full screen">
             <div class="preview-art"></div>
             <span class="preview-chip hidden"></span>
           </div>
@@ -99,11 +99,16 @@
         <p class="empty" data-role="empty">Nothing saved yet. Press Save on a pattern you like, and Next will lean toward it.</p>
         <div class="list-foot">
           <button id="reset-profile-btn" class="btn btn-ghost">Reset taste profile</button>
+          <div id="reset-confirm" class="reset-confirm hidden" role="group" aria-labelledby="reset-question">
+            <p id="reset-question"></p>
+            <button id="reset-yes-btn" class="btn btn-secondary">Remove all</button>
+            <button id="reset-no-btn" class="btn btn-ghost">Cancel</button>
+          </div>
         </div>
       </div>
       <div class="side">
         <div class="stack">
-          <div class="preview front" role="img" aria-label="Saved pattern preview">
+          <div class="preview front" role="button" aria-label="Open the saved pattern full screen">
             <div class="preview-art"></div>
             <span class="preview-chip hidden"></span>
             <p class="preview-empty">Pick a saved pattern to preview it here.</p>
@@ -134,7 +139,7 @@
       </div>
       <div class="side">
         <div class="stack">
-          <div class="preview front" role="img" aria-label="Pre-selected pattern preview">
+          <div class="preview front" role="button" aria-label="Open the pre-selected pattern full screen">
             <div class="preview-art"></div>
             <span class="preview-chip hidden"></span>
             <p class="preview-empty">Pick a pattern to preview it here.</p>
@@ -151,6 +156,13 @@
         </div>
       </div>
     </section>
+  </div>
+
+  <!-- Full-screen preview: click the pattern for the magnifier -->
+  <div class="viewer hidden" id="viewer" data-theme="light" role="dialog" aria-modal="true" aria-label="Full-screen preview">
+    <button class="viewer-art" id="viewer-art" aria-pressed="false" aria-label="Magnify the pattern"></button>
+    <button class="btn btn-secondary btn-icon viewer-close" id="viewer-close" aria-label="Close full screen" title="Close (Esc)"><span class="icon" data-icon="x-mark"></span></button>
+    <div class="lens hidden" id="viewer-lens" aria-hidden="true"><div class="lens-art"></div></div>
   </div>
 
   <script>/*__JS__*/</script>

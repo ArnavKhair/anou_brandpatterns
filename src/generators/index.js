@@ -30,7 +30,21 @@ export { LAYOUTS, normalizeLayout, normalizeFoci, MAX_FOCI };
  * carry the version they were made with (none = 1), so older artwork is shown as it was drawn
  * instead of being silently redrawn.
  */
-export const ENGINE_VERSION = 2;
+export const ENGINE_VERSION = 3;
+
+/**
+ * The last version that changed patterns without texture (roughness, line breaks or weight
+ * variation). Raise it together with ENGINE_VERSION when those change; test-golden.js checks both.
+ */
+export const CLEAN_ENGINE_VERSION = 2;
+
+/** Does the current engine draw this pattern exactly as the version it was made with did? */
+export function drawsAsMade(engine, controls = {}) {
+  const made = engine || 1;
+  if (made === ENGINE_VERSION) return true;
+  const textured = (controls.roughness || 0) > 0.01 || (controls.lineBreaks || 0) > 0.01 || (controls.weightVariation || 0) > 0.05;
+  return made < ENGINE_VERSION && made >= CLEAN_ENGINE_VERSION && !textured;
+}
 
 export const GENERATOR_FAMILIES = {
   rosettes: {

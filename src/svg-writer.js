@@ -71,8 +71,6 @@ export function writeSVG(rendered, options = {}) {
       if (d) {
         groups[groupName].push(`<path d="${d}" ${commonStroke} />`);
       }
-    } else if (p.kind === 'raw_d' && p.d) {
-      groups[groupName].push(`<path d="${p.d}" ${commonStroke} />`);
     }
   }
 
